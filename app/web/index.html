@@ -2391,7 +2391,7 @@ function renderPromptEditor(id) {
         <button class="small" ${hasWpImg ? "" : "disabled"} onclick="deleteWpImage(${id})">Xóa ảnh</button></div>
       <div class="muted">Chỉ áp dụng cho ảnh bài WP và chỉ khi bài không làm ảnh; không đăng kèm Facebook. Ảnh lưu trong thư mục data/wp_images của tool (JPG/PNG/WEBP, tối đa 5MB), dùng cho cả 3 chế độ prompt. Đổi là tự lưu ngay.</div></div>`;
   const outpaintSec = textSec("outpaint", 6,
-    `<div class="muted">Để trống ô này rồi lưu thì Page dùng lại prompt mặc định trong code (lưu xong sẽ hiện lại prompt mặc định). Sửa riêng ở đây thì chỉ Page này dùng prompt đó — các đường làm ảnh Muse API / Runware / Gemini đều dùng chung prompt này.</div>`);
+    `<div class="muted">Để trống ô này rồi lưu thì Page dùng lại prompt mặc định trong code (lưu xong sẽ hiện lại prompt mặc định). Sửa riêng ở đây thì chỉ Page này dùng prompt đó — các đường làm ảnh aigiare / Muse / Gemini đều dùng chung prompt này.</div>`);
   if (mode === "news") {
     el.innerHTML =
       `<p class="muted">Chế độ Tin tức: viết bài báo 1 lượt từ transcript, đăng WP
@@ -5403,6 +5403,7 @@ async function fetchLibrary() {
     libVideos = r.videos || [];
     $("lib-status").textContent = "Kênh có " + r.total + " video"
       + (r.excluded ? ", đã bỏ qua " + r.excluded + " video làm trong 1 tuần qua" : "")
+      + (r.no_views ? ", YouTube không cho biết lượt xem nên đang xếp theo thứ tự của kênh" : "")
       + ". Chọn " + libVideos.length + " video:";
     if (!libVideos.length) {
       $("lib-result").innerHTML = "<p class='muted'>Không còn video nào để chọn "
@@ -5538,7 +5539,7 @@ function toggleTheme() {
 // ---------- Cài đặt ----------
 const SETTING_IDS = ["wp_site","wp_user","wp_app_password","wp_status",
   "wp_proxy","wp_proxy_protocol","ai_provider",...PROV_IDS,"image_mode",
-  "runware_key","runware_model","transcript_proxy","tg_bot_token","tg_chat_id","report_time",
+  "image_aigiare_model","transcript_proxy","tg_bot_token","tg_chat_id","report_time",
   "aigiare_key","video_daily_limit","video_provider","video_seconds","video_resolution","video_aspect",
   "us_tz","slot_jitter_minutes","add_grace_seconds","composite_wait_seconds","story_max_words","story_parts",
   "s3_endpoint","s3_bucket","s3_access_key","s3_secret_key","s3_region"];
@@ -5587,23 +5588,7 @@ async function loadSettings() {
     <button class="primary" onclick="saveSettings()">Lưu cài đặt</button>
   </div>
   ${extraSettingsHtml(d.settings)}
-  <div class="card">
-    <h3>AI làm ảnh</h3>
-    <p class="muted">Ảnh Gemini và Muse API dùng chung key ở phần AI viết bài.</p>
-    <div class="grid2">
-      <div class="field"><label>Làm ảnh</label>
-        <select id="s-image_mode"><option value="muse2api">Muse (muse2api) — dùng acc Muse, không cần key</option>
-        <option value="muse_api">muse_api (Muse Image API — Meta, $0.01/ảnh)</option>
-        <option value="runware">runware (Qwen-Image-Edit qua Runware)</option>
-        <option value="ai">ai (outpaint Gemini)</option>
-        <option value="crop">crop (cắt Pillow, không gọi AI)</option></select></div>
-      <div class="field"><label>Runware key (làm ảnh — tạo ở runware.ai, mục API Keys)</label>
-        <input type="password" id="s-runware_key"></div>
-      <div class="field"><label>Model Runware (AIR id — để trống = mặc định Qwen-Image-Edit)</label>
-        <input type="text" id="s-runware_model" class="mono"
-          placeholder="runware:108@20"></div>
-    </div>
-  </div>
+  ${imageCardHtml()}
   <div class="card">
     <h3>Chung</h3>
     <div class="grid2">
@@ -5678,7 +5663,7 @@ async function loadSettings() {
   });
   SETTING_CHECKS.forEach(k => { $("s-" + k).checked = d.settings[k] === "1"; });
   $("s-report_time").value = d.settings.report_time;
-  provSync();
+  provSync(); imgSync(); imgPrices();
   wpDomainsDraft = parseWpDomains(d.settings.wp_domains);
   renderWpDomains();
   syncThemeToggle();

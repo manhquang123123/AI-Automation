@@ -816,6 +816,41 @@ async function provTest(id, btn) {
   if (await saveSettings()) await act(() => api("POST", "/api/test-ai", { ai_provider: id }), r => `Dùng được. AI trả lời: ${r.text}`);
   btn.disabled = false;
 }
+// ---------- Cài đặt: AI làm ảnh ----------
+// Mỗi cách làm ảnh: [tên, ô chứa key dùng chung, chỗ điền key, ghi chú khi không cần key]
+const IMG = { aigiare: ["aigiare, trả tiền từng ảnh", "aigiare_key", "phần Làm video", ""],
+  muse2api: ["Tài khoản Muse, miễn phí", "", "", "Không cần key, dùng tài khoản ở tab Muse."],
+  muse_api: ["Muse Image API của Meta, khoảng $0.01/ảnh", "muse_api_key", "dòng Muse Spark, phần AI viết bài", ""],
+  ai: ["Gemini", "gemini_key", "dòng Gemini, phần AI viết bài", ""],
+  crop: ["Chỉ cắt ảnh gốc, không dùng AI", "", "", "Không cần key. Ảnh vẽ mới cho bài AI vẫn dùng tài khoản Muse."] };
+const IMG_MODELS = { "gpt-image-2-3": "GPT Image 2", "gpt-image-2-6-flare-3": "GPT Image 2.6 Flare", "gpt-image-1k": "GPT Image 2.6 1K, chất lượng thấp" };
+function imageCardHtml() {
+  return `<div class="card"><h3>AI làm ảnh</h3>
+    <div class="grid2"><div class="field"><label for="s-image_mode">Làm ảnh bằng</label>
+        <select id="s-image_mode" onchange="imgSync()">${voOpts(Object.entries(IMG).map(([k, v]) => [k, v[0]]))}</select></div>
+      <div class="field" id="img-model"><label for="s-image_aigiare_model">Model aigiare</label>
+        <select id="s-image_aigiare_model">${voOpts(Object.entries(IMG_MODELS))}</select></div></div>
+    <p id="img-key" class="muted" aria-live="polite"></p>
+    <button class="primary" onclick="saveSettings()">Lưu cài đặt</button></div>`;
+}
+function imgSync() {
+  const mode = $("s-image_mode"); if (!mode) return;
+  const [, key, where, note] = IMG[mode.value] || IMG.aigiare;
+  $("img-model").hidden = mode.value !== "aigiare";
+  const has = key && $("s-" + key).value.trim();
+  $("img-key").innerHTML = !key ? note : `Dùng chung key ở ${where}: ${has ? "đã có key." : `<b>chưa có key</b>, tạm thời ${mode.value === "aigiare" ? "dùng tài khoản Muse" : "vẽ mới thì dùng tài khoản Muse, ảnh có sẵn thì chỉ cắt"}. <button class="small" onclick="imgKey('${key}')">Điền key</button>`}`
+    + (mode.value === "aigiare" ? " Tiền ảnh tính chung vào mức tiêu tối đa mỗi ngày. Lỗi hoặc hết tiền thì tự chuyển sang tài khoản Muse." : "");
+}
+function imgKey(key) { const el = $("s-" + key); el.scrollIntoView({ block: "center" }); el.focus(); }
+document.addEventListener("input", e => { if (/^s-(aigiare|gemini|muse_api)_key$/.test(e.target.id)) imgSync(); });
+async function imgPrices() {
+  try {
+    for (const m of (await api("GET", "/api/images/models")).items) {
+      const o = document.querySelector(`#s-image_aigiare_model option[value="${m.id}"]`);
+      if (o) o.textContent = IMG_MODELS[m.id] + (m.price == null ? "" : `, ${vnd(m.price)}/ảnh`) + (m.down ? " (đang bảo trì)" : "");
+    }
+  } catch (e) { /* không tra được giá thì chỉ hiện tên */ }
+}
 // ---------- Cập nhật tool từ GitHub ----------
 function updateCardHtml() {
   return `<div class="card"><h3>Cập nhật tool</h3>
@@ -851,9 +886,9 @@ function extraSettingsHtml(s) {
         <div class="muted">Nhắn bất kỳ cho bot 1 tin rồi bấm Tìm giúp. Chỉ chat riêng của bạn ra lệnh được.</div></div></div>
     <button onclick="tgTest(this)">Lưu và gửi thử</button> <button class="primary" onclick="saveSettings()">Lưu cài đặt</button></div>
   <div class="card"><h3>Làm video</h3>
-    <p class="muted">aigiare.top là web làm video trả tiền theo từng video. Đăng ký, nạp tiền rồi tạo key ở mục API của web, dán vào đây. Key chỉ lưu trong máy này và chỉ gửi tới aigiare.top.</p>
+    <p class="muted">aigiare.top là web làm video và ảnh, trả tiền từng lần làm. Đăng ký, nạp tiền rồi tạo key ở mục API của web, dán vào đây. Key chỉ lưu trong máy này và chỉ gửi tới aigiare.top.</p>
     <div class="grid2"><div class="field"><label>Key aigiare</label><input type="password" id="s-aigiare_key" class="mono" autocomplete="off"></div>
-      <div class="field"><label>Tiêu tối đa mỗi ngày (đồng)</label><input type="text" inputmode="numeric" id="s-video_daily_limit" placeholder="20000"><div class="muted">Chạm mức này thì tool dừng, sang ngày mới tự làm tiếp. Điền 0 là không tiêu đồng nào.</div></div>
+      <div class="field"><label>Tiêu tối đa mỗi ngày, cả video và ảnh (đồng)</label><input type="text" inputmode="numeric" id="s-video_daily_limit" placeholder="20000"><div class="muted">Chạm mức này thì tool dừng, sang ngày mới tự làm tiếp. Điền 0 là không tiêu đồng nào.</div></div>
       <div class="field"><label>Mặc định làm bằng</label><select id="s-video_provider"><option value="auto">Có key thì dùng aigiare, chưa có thì acc Muse</option><option value="aigiare">aigiare</option><option value="muse">acc Muse</option></select></div>
       <div class="field"><label>Mặc định mỗi video</label><div class="row"><select id="s-video_seconds" aria-label="Thời lượng">${voOpts(VO.aigiare.sec.map(x => [x, x + " giây"]), s.video_seconds)}</select><select id="s-video_resolution" aria-label="Độ nét">${voOpts(VO.aigiare.res, s.video_resolution)}</select><select id="s-video_aspect" aria-label="Khung hình">${voOpts(VO.aigiare.asp, s.video_aspect)}</select></div>
         <div class="muted">Ở tab Video vẫn đổi được cho từng lần làm.</div></div></div>

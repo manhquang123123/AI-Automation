@@ -16,6 +16,7 @@ import agent_skills
 import aigiare
 import fb_posts
 import gemini_agent
+import image_paid
 import muse_tab
 import paths
 import posting
@@ -404,6 +405,9 @@ class ExtraRoutes:
                 out[kind] = {"error": str(e)}
         return self._ok(provider=where, seconds=seconds, aspect=aspect, resolution=resolution, **out)
 
+    def _image_models(self, query):
+        return self._ok(items=image_paid.models())
+
     def _video_wallet(self, query):
         return self._ok(provider=videos.provider(), **aigiare.wallet(fresh=query.get("fresh") == "1"))
 
@@ -749,6 +753,7 @@ ROUTES = [
     ("POST", r"/api/videos", "_videos_add"),
     ("GET", r"/api/videos/quote", "_video_quote"),
     ("GET", r"/api/videos/wallet", "_video_wallet"),
+    ("GET", r"/api/images/models", "_image_models"),
     ("GET", r"/api/videos/accounts", "_video_accounts"),
     ("POST", r"/api/videos/accounts/wake", "_video_wake"),
     ("POST", r"/api/videos/(\d+)/redo", "_video_redo"),

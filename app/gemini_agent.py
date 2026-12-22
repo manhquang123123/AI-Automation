@@ -580,8 +580,10 @@ def _delete_fb_post(args):
 def _channel(args):
     d = api("POST", f"/api/pages/{_page(args['page_id'])['id']}/library", {
         "channel_url": args["channel_url"], "mode": args.get("mode") or "last", "count": args.get("count") or 10,
-        "avoid_repeat": True})
-    return d["videos"]
+        "avoid_repeat": True, "skip_used": not args.get("include_used")})
+    note = "YouTube không cho biết lượt xem nên đây chỉ là thứ tự của kênh, không phải nổi nhất: nói rõ với người dùng" \
+        if d["no_views"] else ""
+    return {"videos": d["videos"], "channel_total": d["total"], "skipped_used": d["skipped_used"], "note": note}
 
 
 def _scrape(args):
@@ -670,7 +672,9 @@ SETTINGS = {
     "gemini_model": "model Gemini để viết bài", "openai_model": "", "deepseek_model": "", "anthropic_model": "",
     "gemini_agent_model": "model Gemini của AI Agent",
     "gemini_agent_enabled": "1 = AI Agent tự chạy định kỳ", "gemini_agent_interval_hours": "mấy giờ tự chạy 1 lần",
-    "approval_on": "1 = bài AI làm ra phải chờ duyệt, 0 = đăng luôn", "image_mode": "muse2api, muse_api, runware, ai, crop",
+    "approval_on": "1 = bài AI làm ra phải chờ duyệt, 0 = đăng luôn", "image_mode": "nơi làm ảnh: aigiare"
+    " (trả tiền từng ảnh), muse2api (acc Muse), muse_api, ai (Gemini), crop (chỉ cắt)",
+    "image_aigiare_model": "model ảnh ở aigiare: gpt-image-2-3, gpt-image-2-6-flare-3, gpt-image-1k",
     "report_on": "1 = gửi báo cáo Telegram mỗi ngày", "report_time": "HH:MM giờ máy",
     "scrape_headless": "1 = cào ẩn cửa sổ", "scrape_concurrent": "số Page cào cùng lúc",
     "scrape_keepalive_hours": "mấy giờ tự gia hạn phiên Facebook 1 lần, 0 = tắt",
@@ -838,8 +842,10 @@ TOOLS = {
     "delete_facebook_post": (_delete_fb_post, "Xoá 1 bài trên Page Facebook (phải xác nhận).",
                              {**PAGE, "facebook_post_id": "STRING"}, {}),
 
-    "list_youtube_channel": (_channel, "Lấy video của 1 kênh YouTube, bỏ video Page đã dùng. mode: last, popular, random.",
-                             {**PAGE, "channel_url": "STRING"}, {"mode": "STRING", "count": "INTEGER"}),
+    "list_youtube_channel": (_channel, "Lấy video của 1 kênh hoặc playlist YouTube, tối đa 50. mode: last (mới nhất),"
+                             " popular (nổi nhất), random. Tự bỏ video đã từng đem đi làm; include_used=true chỉ khi người"
+                             " dùng muốn làm lại video cũ. Link kênh trơn gồm cả Shorts; chỉ lấy Shorts thì thêm /shorts.",
+                             {**PAGE, "channel_url": "STRING"}, {"mode": "STRING", "count": "INTEGER", "include_used": "BOOLEAN"}),
     "scrape_facebook": (_scrape, "Cào Page Facebook khác. kind: posts (bài viết) hoặc reels.", {"kind": "STRING", "links": STRS},
                         {"count": "INTEGER"}),
     "scrape_status": (lambda a: api("GET", "/api/scrape/status")["status"], "Đang cào tới đâu.", {}, {}),

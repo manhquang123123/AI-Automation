@@ -485,6 +485,15 @@ def init_db():
                          " ('muse_cdp_urls', 'ht_studio_url')")
             conn.execute("UPDATE settings SET value = 'muse2api'"
                          " WHERE key = 'image_mode' AND value = 'muse'")
+            # Mặc định làm ảnh chuyển sang aigiare, Runware đã bỏ. Máy đang để
+            # Muse chỉ chuyển 1 lần và khi chưa có key aigiare, để không máy
+            # nào tự dưng tốn tiền.
+            conn.execute("UPDATE settings SET value = 'aigiare' WHERE key = 'image_mode'"
+                         " AND (value = 'runware' OR (value = 'muse2api' AND NOT EXISTS"
+                         " (SELECT 1 FROM settings WHERE key = 'image_aigiare_moved'"
+                         " OR (key = 'aigiare_key' AND TRIM(value) <> ''))))")
+            conn.execute("INSERT OR IGNORE INTO settings (key, value)"
+                         " VALUES ('image_aigiare_moved', '1')")
             conn.commit()
         finally:
             conn.close()
@@ -1441,11 +1450,10 @@ DEFAULTS = {
     "sub2api_base_url": "https://api.mwapi.dev",
     "sub2api_model": "claude-sonnet-4-6",
     "gemini_key": "",
-    "image_mode": "muse2api",
-    # Outpaint 4:5 bằng Qwen-Image-Edit qua Runware (chế độ "runware"
-    # của image_mode): key tạo ở runware.ai, model là AIR id.
-    "runware_key": "",
-    "runware_model": "runware:108@20",
+    # Làm ảnh: aigiare chung key với phần video (aigiare_key); chưa có key
+    # hoặc lỗi thì tự dùng tài khoản Muse. Danh sách model ở image_paid.py.
+    "image_mode": "aigiare",
+    "image_aigiare_model": "gpt-image-2-3",
     # Outpaint 4:5 bằng Muse Image API chính thức của Meta (chế độ
     # "muse_api" của image_mode): key tạo ở dev.meta.ai, phải thêm
     # thẻ thanh toán ở Billing trước. $0.01/ảnh, trả sau theo dùng.

@@ -128,24 +128,12 @@ GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 GEMINI_FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-3.8-flash"]
 # --- Ảnh 4:5: outpaint bằng AI (Muse/Gemini) hoặc cắt bằng Pillow ---
 IMAGE_MODE = "muse2api"  # "muse2api": acc Muse qua muse2api (lỗi ->
-                     # cắt Pillow); "muse_api": Muse Image API chính
-                     # thức của Meta (lỗi -> cắt Pillow); "runware":
-                     # outpaint bằng Qwen-Image-Edit qua Runware (lỗi ->
-                     # Gemini -> cắt Pillow); "ai": outpaint bằng Gemini
-                     # (lỗi -> cắt Pillow); "crop": cắt luôn.
+                     # cắt Pillow); "aigiare": API trả tiền aigiare (lỗi ->
+                     # acc Muse -> cắt Pillow); "muse_api": Muse Image API
+                     # chính thức của Meta (lỗi -> cắt Pillow); "ai":
+                     # outpaint bằng Gemini (lỗi -> cắt Pillow); "crop":
+                     # cắt luôn.
 GEMINI_IMAGE_MODEL = "gemini-2.5-flash-image"  # model ảnh của Gemini (Nano Banana)
-# Outpaint bằng Qwen-Image-Edit qua Runware API (rẻ nhất trong các API
-# ảnh đã so: ~$0.0032/ảnh 1024x1024 theo tài liệu Runware). Key tạo ở
-# runware.ai (mục API Keys), phải nạp credit trước. Model là AIR id,
-# đổi được trong Cài đặt (vd bản 2511 mới hơn: alibaba:qwen-image-edit@2511).
-RUNWARE_API_KEY = ""
-RUNWARE_MODEL = "runware:108@20"  # Qwen-Image-Edit
-RUNWARE_API_URL = "https://api.runware.ai/v1"
-# Kích thước xin từ Runware: đúng 4:5, mỗi chiều là bội số của 16, tổng
-# diện tích 896x1120 = 1.003.520 px (dưới giới hạn 1.048.576 px của
-# Runware). Pillow phóng lên 1080x1350 sau như ảnh Gemini/Muse.
-RUNWARE_OUT_W = 896
-RUNWARE_OUT_H = 1120
 # Outpaint bằng Muse Image API chính thức của Meta (Model API):
 # rẻ nhất trong các API ảnh đã so ($0.01/ảnh), không cần trình duyệt.
 # Key tạo ở dev.meta.ai (mục API keys), phải thêm thẻ thanh toán
@@ -292,11 +280,54 @@ def extract_video_id(url: str):
     return m.group(1) if m else None
 
 
+def _read_shorts_views(ydl):
+    """yt-dlp chưa đọc được lượt xem Shorts vì YouTube đã chuyển số này sang
+    câu mô tả "<tên>, 1.4 million views - play Short". Trả về dict
+    {video_id: lượt xem}, tự đầy dần khi ydl liệt kê kênh. Không gắn được
+    (yt-dlp đổi cấu trúc) thì dict rỗng, danh sách video vẫn lấy bình thường."""
+    views = {}
+    try:
+        tab = ydl.get_info_extractor("YoutubeTab")
+        read = tab._rich_entries
+    except Exception:
+        return views
+
+    def rich_entries(item):
+        try:
+            short = item["content"]["shortsLockupViewModel"]
+            vid = short["onTap"]["innertubeCommand"]["reelWatchEndpoint"]["videoId"]
+            m = re.search(r"\b(No|\d[\d.,]*) ?(K|M|B|thousand|million|billion)? ?views? - play Short",
+                          short["accessibilityText"], re.I)
+            if m and m.group(1).lower() == "no":
+                views[vid] = 0
+            elif m:
+                unit = (m.group(2) or " ")[0].lower()
+                views[vid] = round(float(m.group(1).replace(",", ""))
+                                   * {"k": 1e3, "t": 1e3, "m": 1e6, "b": 1e9}.get(unit, 1))
+        except (KeyError, TypeError, ValueError):
+            pass
+        return read(item)
+
+    tab._rich_entries = rich_entries
+    return views
+
+
+def _flat_videos(entries):
+    """Link kênh không có đuôi thì yt-dlp trả về từng mục (Videos, Shorts...),
+    video nằm bên trong mục."""
+    for e in entries or []:
+        if e and e.get("entries") is not None:
+            yield from _flat_videos(e["entries"])
+        elif e and re.fullmatch(r"[A-Za-z0-9_-]{11}", str(e.get("id") or "")):
+            yield e
+
+
 def expand_channel_entries(url: str):
     """Liệt kê video của 1 playlist/kênh YouTube (dùng yt-dlp, chỉ liệt
     kê, không tải video). Trả về (entries | None, error); mỗi entry là
     {"id", "title", "view_count"} (view_count có thể None), giữ đúng
-    thứ tự kênh trả về (kênh: mới nhất trước)."""
+    thứ tự kênh trả về (mới nhất trước; kênh không có đuôi: hết mục Videos
+    rồi tới Shorts)."""
     try:
         import yt_dlp
     except ImportError:
@@ -305,19 +336,21 @@ def expand_channel_entries(url: str):
                 "socket_timeout": 30, "no_warnings": True}
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            shorts_views = _read_shorts_views(ydl)
             info = ydl.extract_info(url, download=False)
+            # URL là 1 video đơn lẻ thì info chính là video đó.
+            found = list(_flat_videos([info]))
     except Exception as e:
         return None, f"yt-dlp lỗi: {e}"
     entries, seen = [], set()
-    for e in info.get("entries") or []:
-        if e and e.get("id") and e["id"] not in seen:
+    for e in found:
+        if e["id"] not in seen:
             seen.add(e["id"])
+            views = e.get("view_count")
             entries.append({"id": e["id"], "title": e.get("title") or "",
-                            "view_count": e.get("view_count")})
-    if not entries and info.get("id"):
-        # URL là 1 video đơn lẻ, không phải playlist/kênh.
-        entries = [{"id": info["id"], "title": info.get("title") or "",
-                    "view_count": info.get("view_count")}]
+                            "view_count": shorts_views.get(e["id"]) if views is None else views})
+    if not entries:
+        return None, "link này không có video nào — dán link kênh, playlist hoặc video YouTube"
     return entries, None
 
 
@@ -1366,73 +1399,29 @@ def ai_outpaint_4_5(img_data: bytes, prompt=None):
     return to_4_5_image(raw)
 
 
-def runware_outpaint_4_5(img_data: bytes, prompt=None):
-    """Mở rộng thumbnail thành ảnh 4:5 bằng Qwen-Image-Edit qua Runware
-    API: giữ nguyên cảnh gốc ở giữa, vẽ thêm nền trên/dưới, xóa
-    chữ/logo (dùng chung OUTPAINT_PROMPT với đường Gemini). Cần
-    RUNWARE_API_KEY (tạo ở runware.ai, mục API Keys, phải nạp credit
-    trước). prompt: prompt làm ảnh riêng của Page (None = dùng prompt
-    chung). Trả về (bytes JPEG | None, error). Ảnh Runware trả về
-    được chuẩn hóa về 1080x1350 bằng Pillow (nếu chưa cài Pillow thì
-    trả nguyên ảnh Runware)."""
-    prompt = (prompt or "").strip() or OUTPAINT_PROMPT
-    key = _clean_key(RUNWARE_API_KEY)
-    if not key:
-        return None, ("chưa điền RUNWARE_API_KEY (tạo ở runware.ai, "
-                      "mục API Keys, rồi nạp credit)")
-    payload = [{
-        "taskType": "imageInference",
-        # Runware bắt buộc mỗi task có taskUUID là UUIDv4 hợp lệ;
-        # thiếu nó API trả HTTP 400 invalidTaskUUID (gặp live 20/11).
-        "taskUUID": str(uuid.uuid4()),
-        "model": RUNWARE_MODEL,
-        "inputs": {"referenceImages": [
-            "data:image/jpeg;base64,"
-            + base64.b64encode(img_data).decode()]},
-        "positivePrompt": prompt,
-        "width": RUNWARE_OUT_W,
-        "height": RUNWARE_OUT_H,
-    }]
-    headers = {"Authorization": "Bearer " + key,
-               "Content-Type": "application/json"}
+def _image_paid():
     try:
-        resp = _post_with_retry(RUNWARE_API_URL, headers, payload,
-                                timeout=300, max_retries=2)
-    except requests.RequestException as e:
-        return None, f"network error: {e}"
-    if resp.status_code != 200:
-        return None, f"Runware HTTP {resp.status_code} - {resp.text[:300]}"
-    try:
-        data = resp.json()
-        entries = data["data"]
-        image_url = None
-        for entry in entries:
-            if isinstance(entry, dict) and entry.get("imageURL"):
-                image_url = entry["imageURL"]
-                break
-    except (KeyError, IndexError, TypeError, ValueError):
-        return None, f"Runware không trả về ảnh: {resp.text[:300]}"
-    if not image_url:
-        return None, "Runware trả về xong nhưng không có imageURL"
-    try:
-        img_resp = requests.get(image_url, timeout=120)
-    except requests.RequestException as e:
-        return None, f"không tải được ảnh Runware: {e}"
-    if img_resp.status_code != 200 or not img_resp.content:
-        return None, (f"tải ảnh Runware lỗi "
-                      f"HTTP {img_resp.status_code}")
-    raw = img_resp.content
-    print(f"  Outpaint Runware xong ({len(raw) // 1024} KB).")
-    if not _PIL_AVAILABLE:
-        return raw, None
-    return to_4_5_image(raw)
+        import image_paid       # cần dữ liệu của web app (key, ví, sổ tiền)
+    except ImportError:
+        return None
+    return image_paid
+
+
+def aigiare_outpaint_4_5(img_data: bytes, prompt=None):
+    """Mở rộng ảnh sang 4:5 bằng aigiare (trả tiền từng ảnh, chung key với
+    phần làm video). Trả về (bytes JPEG | None, error)."""
+    paid = _image_paid()
+    if paid is None:
+        return None, "aigiare chỉ dùng được khi chạy web app"
+    raw, err = paid.make((prompt or "").strip() or OUTPAINT_PROMPT, img_data)
+    return (None, err) if err is not None else to_4_5_image(raw)
 
 
 def muse_api_outpaint_4_5(img_data: bytes, prompt=None):
     """Mở rộng thumbnail thành ảnh 4:5 bằng Muse Image API chính thức
     của Meta (Model API, model muse-image-1.0): giữ nguyên cảnh gốc ở
     giữa, vẽ thêm nền trên/dưới, xóa chữ/logo (dùng chung
-    OUTPAINT_PROMPT với đường Gemini/Runware). Cần MUSE_API_KEY (tạo
+    OUTPAINT_PROMPT với đường Gemini). Cần MUSE_API_KEY (tạo
     ở dev.meta.ai, mục API keys; phải thêm thẻ thanh toán ở Billing
     trước). prompt: prompt làm ảnh riêng của Page (None = dùng prompt
     chung). Trả về (bytes JPEG | None, error). Ảnh Muse API trả về
@@ -1515,7 +1504,7 @@ def make_4_5_image(img_data: bytes, prompt=None):
     """Làm ảnh 4:5 từ thumbnail, thử lần lượt theo IMAGE_MODE:
     'muse2api' -> acc Muse qua muse2api -> cắt Pillow;
     'muse_api' -> Muse Image API (Meta) -> cắt Pillow;
-    'runware' -> Qwen-Image-Edit (Runware) -> Gemini -> cắt Pillow;
+    'aigiare' -> aigiare (trả tiền) -> acc Muse -> cắt Pillow;
     'ai' -> Gemini -> cắt Pillow; 'crop' -> cắt luôn.
     prompt: prompt làm ảnh riêng của Page (None = dùng prompt chung
     OUTPAINT_PROMPT); dùng cho mọi đường AI.
@@ -1523,7 +1512,7 @@ def make_4_5_image(img_data: bytes, prompt=None):
     prompt = (prompt or "").strip() or OUTPAINT_PROMPT
     order = {"muse2api": ("muse2api", "crop"),
              "muse_api": ("muse_api", "crop"),
-             "runware": ("runware", "ai", "crop"),
+             "aigiare": ("aigiare", "muse2api", "crop"),
              "ai": ("ai", "crop"),
              "crop": ("crop",)}.get(IMAGE_MODE, ("ai", "crop"))
     for mode in order:
@@ -1531,8 +1520,8 @@ def make_4_5_image(img_data: bytes, prompt=None):
             out, err = muse2api_outpaint_4_5(img_data, prompt)
         elif mode == "muse_api":
             out, err = muse_api_outpaint_4_5(img_data, prompt)
-        elif mode == "runware":
-            out, err = runware_outpaint_4_5(img_data, prompt)
+        elif mode == "aigiare":
+            out, err = aigiare_outpaint_4_5(img_data, prompt)
         elif mode == "ai":
             out, err = ai_outpaint_4_5(img_data, prompt)
         else:

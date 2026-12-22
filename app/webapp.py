@@ -1194,7 +1194,8 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
     def _page_library(self, page_db_id):
         """Thư viện: lấy video từ 1 kênh YouTube để chọn làm bài.
         Body: {channel_url, mode ("last"|"popular"|"random"), count,
-        avoid_repeat}. Chỉ đọc (liệt kê kênh + lọc trùng) nên không
+        avoid_repeat, skip_used (bỏ mọi video đã từng đem đi làm video mới,
+        ở bất kỳ Page nào)}. Chỉ đọc (liệt kê kênh + lọc trùng) nên không
         cần quyền leader — việc thêm bài đi qua /api/queue (đã chặn
         ở follower)."""
         page = db.get_page(page_db_id)
@@ -1219,6 +1220,8 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
             raise ApiError(err)
         exclude = (db.exclude_video_ids(page_db_id)
                    if data.get("avoid_repeat", True) else set())
+        used = db.used_sources("youtube") if data.get("skip_used") else set()
+        exclude |= used
         picked, n_excluded = ytw.pick_library_videos(
             entries, mode, count, exclude)
         videos = [{"video_id": e["id"], "title": e.get("title") or "",
@@ -1227,6 +1230,10 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
                   for e in picked]
         return self._send_json({"ok": True, "videos": videos,
                                 "total": len(entries),
+                                "skipped_used": sum(e["id"] in used for e in entries),
+                                # "nổi nhất" mà không có số nào để xếp
+                                "no_views": mode == "popular" and bool(picked) and all(
+                                    e.get("view_count") is None for e in picked),
                                 "excluded": n_excluded,
                                 "picked": len(videos)})
 
@@ -2896,14 +2903,7 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
                 if data["collage_stroke_location"] not in (
                         "inside", "center", "outside"):
                     raise ApiError("vị trí viền vùng chọn không hợp lệ")
-            if "runware_model" in data:
-                if not isinstance(data["runware_model"], str):
-                    raise ApiError("model Runware phải là chuỗi")
-                if not data["runware_model"].strip():
-                    raise ApiError("model Runware không được để trống")
-                if len(data["runware_model"]) > 120:
-                    raise ApiError("model Runware tối đa 120 ký tự")
-            bad = webapp_extra.videos.check_settings(data)
+            bad = webapp_extra.videos.check_settings(data) or webapp_extra.image_paid.check_settings(data)
             if bad:
                 raise ApiError(bad)
             db.set_settings(data)

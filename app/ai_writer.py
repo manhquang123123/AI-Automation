@@ -159,12 +159,22 @@ def _muse_image(prompt):
     return link.generate_image(prompt)
 
 
+def _aigiare_image(prompt):
+    paid = ytw._image_paid()
+    if paid is None:
+        return None, "thiếu file image_paid.py"
+    return paid.make(prompt)
+
+
 def make_image(prompt):
     """Vẽ ảnh 4:5 từ mô tả. Trả về (bytes JPEG | None, error). Cài đặt "Làm
-    ảnh" là Gemini thì thử Gemini trước, còn lại thử tài khoản Muse trước."""
+    ảnh" là aigiare hoặc Gemini thì thử nơi đó trước, còn lại thử tài khoản
+    Muse trước."""
     order = [("Muse", _muse_image), ("Gemini", _gemini_image)]
     if ytw.IMAGE_MODE == "ai":
         order.reverse()
+    elif ytw.IMAGE_MODE == "aigiare":
+        order.insert(0, ("aigiare", _aigiare_image))
     errors = []
     for name, fn in order:
         raw, err = fn(prompt)

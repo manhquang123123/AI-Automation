@@ -1,7 +1,7 @@
-"""Gọi API làm video trả tiền của aigiare.top (1 Credit = 1đ).
+"""Gọi API làm video và ảnh trả tiền của aigiare.top (1 Credit = 1đ).
 
 Ở đây chỉ có: chọn model, tra giá, xem ví, hạn mức tiền mỗi ngày và các lệnh
-gửi/hỏi/huỷ đơn. Việc chạy từng video nằm ở video_paid.py.
+gửi/hỏi/huỷ đơn. Việc chạy từng video nằm ở video_paid.py, ảnh ở image_paid.py.
 
 Tiền bị trừ ngay lúc tạo đơn, đơn lỗi thì web tự hoàn. Mỗi đơn có một mã chống
 trùng (Idempotency-Key): gửi lại cùng mã trong 10 phút thì web trả về đúng đơn
@@ -252,8 +252,11 @@ def cancel(order_id):
 
 def upload(path, mime):
     with open(path, "rb") as f:
-        data = _api("POST", "/account/ai/uploads", timeout=300,
-                    files={"file": ("source" + os.path.splitext(path)[1], f, mime)})
+        return upload_file(f, os.path.splitext(path)[1], mime)
+
+
+def upload_file(f, ext, mime):
+    data = _api("POST", "/account/ai/uploads", timeout=300, files={"file": ("source" + ext, f, mime)})
     url = _pick(data, "url")
     if not url:
         raise Refused("aigiare nhận file nhưng không trả link")
@@ -391,13 +394,13 @@ def check_money(cost):
     """Wait nếu video giá này vượt hạn mức ngày hoặc ví không đủ."""
     limit, spent = daily_limit(), spent_today()
     if spent + cost > limit:
-        raise Wait(f"chạm hạn mức {vnd(limit)} mỗi ngày (hôm nay đã dùng {vnd(spent)}, video này {vnd(cost)})", 120)
+        raise Wait(f"chạm hạn mức {vnd(limit)} mỗi ngày (hôm nay đã dùng {vnd(spent)}, lần này {vnd(cost)})", 120)
     if time.time() - _wallet["at"] > WALLET_TTL:
         _load_wallet()
     if _wallet["error"]:
         raise Wait(_wallet["error"], 60)
     if _wallet["credits"] < cost:
-        raise Wait(f"ví aigiare còn {vnd(_wallet['credits'])}, video này cần {vnd(cost)}", 120)
+        raise Wait(f"ví aigiare còn {vnd(_wallet['credits'])}, lần này cần {vnd(cost)}", 120)
 
 
 def book(idem, job_id, model, cost):

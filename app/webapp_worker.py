@@ -118,8 +118,6 @@ def apply_settings():
     ytw.CUSTOM_API_KEY = s["custom_key"]
     ytw.CUSTOM_BASE_URL = s["custom_base_url"]
     ytw.CUSTOM_MODEL = s["custom_model"]
-    ytw.RUNWARE_API_KEY = s["runware_key"]
-    ytw.RUNWARE_MODEL = s["runware_model"]
     ytw.MUSE_API_KEY = s["muse_api_key"]
     ytw.MUSE_SPARK_MODEL = s.get("muse_spark_model") or ""
     ytw.IMAGE_MODE = s["image_mode"]
