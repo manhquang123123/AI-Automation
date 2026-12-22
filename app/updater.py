@@ -1,9 +1,7 @@
 """Cập nhật code của tool từ GitHub (nút Cập nhật trong Cài đặt).
 
 Chỉ ghi đè file code nằm trong danh sách cho phép; KHÔNG BAO GIỜ đụng
-data/, .env, venv/, và không xoá file nào. Cùng quy tắc này được lặp lại
-trong tools/cap_nhat.ps1 (đường cập nhật dự phòng khi tool bị hỏng) —
-sửa danh sách ở đây thì sửa cả bên đó.
+data/, .env, venv/, và không xoá file nào.
 """
 import io
 import json
@@ -15,7 +13,7 @@ import zipfile
 
 import paths
 
-REPO = ""      # AI Automation chưa có kho GitHub riêng: để trống = tắt cập nhật
+REPO = "manhquang123123/AI-Automation"     # kho phải để Public; để trống = tắt cập nhật
 BRANCH = "main"
 
 ROOT_FILES = ("chay_webappwindows.bat", "chay_webappmacos.command",

@@ -816,6 +816,31 @@ async function provTest(id, btn) {
   if (await saveSettings()) await act(() => api("POST", "/api/test-ai", { ai_provider: id }), r => `Dùng được. AI trả lời: ${r.text}`);
   btn.disabled = false;
 }
+// ---------- Cập nhật tool từ GitHub ----------
+function updateCardHtml() {
+  return `<div class="card"><h3>Cập nhật tool</h3>
+    <button id="up-go" onclick="upRun(this)">Cập nhật</button>
+    <span class="muted">Lấy bản mới nhất từ GitHub. Dữ liệu, key và cài đặt trên máy này giữ nguyên.</span>
+    <div id="up-out" style="margin-top:8px; white-space:pre-line" aria-live="polite"></div></div>`;
+}
+const upName = v => v && v.sha ? `${new Date(v.date).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" })}, ${v.message}` : "chưa rõ (tải bằng file ZIP)";
+async function upRun(btn) {
+  const say = t => { if ($("up-out")) $("up-out").textContent = t; };
+  btn.disabled = true; say("Đang xem bản mới trên GitHub...");
+  try {
+    const d = await api("GET", "/api/update");
+    if (d.up_to_date) say("Đang là bản mới nhất: " + upName(d.latest));
+    else if (!confirm(`Bản mới: ${upName(d.latest)}\nĐang dùng: ${upName(d.installed)}\n\nTải về và thay code của tool? Dữ liệu, key và cài đặt giữ nguyên. Nếu bạn tự sửa code trên máy này thì phần sửa sẽ bị ghi đè.`)) say("Chưa cập nhật.");
+    else {
+      say("Đang tải và cập nhật...");
+      const r = await api("POST", "/api/update", {});
+      say(!r.changed.length ? "Code trên máy đã giống bản mới nhất: " + upName(r.latest)
+        : `Đã cập nhật ${r.changed.length} file: ${upName(r.latest)}\n` + (r.need_restart ? "Tắt hẳn tool, mở lại rồi bấm Ctrl+F5." : "Bấm Ctrl+F5 để thấy bản mới."));
+    }
+  } catch (e) { say("Chưa cập nhật được: " + e.message); }
+  btn.disabled = false;
+}
+
 function extraSettingsHtml(s) {
   return `<div class="card"><h3>Duyệt bài và Telegram</h3>
     <div class="field"><label><input type="checkbox" id="s-approval_on" ${s.approval_on === "1" ? "checked" : ""}> Bài AI làm ra phải chờ duyệt rồi mới đăng</label><div class="muted">Page nào muốn tự đăng thì bật riêng ở Lịch đăng, Cấu hình Page. Bài bạn tự gõ, không dùng AI, thì không cần duyệt.</div></div>
