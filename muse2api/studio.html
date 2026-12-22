@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YouTube Studio · Muse2API</title>
+<style>
+:root{--bg:#f4f6f8;--panel:#fff;--text:#16202a;--muted:#5b6876;--line:#dde3ea;--accent:#0f7b5f;--accent-2:#e8f5f0;--warn:#b26a00;--err:#c0392b;--ok:#0f7b5f;--input:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1418;--panel:#171e24;--text:#e6edf3;--muted:#93a1ae;--line:#2a343d;--accent:#34c38f;--accent-2:#17322a;--warn:#f0a030;--err:#ff6b5b;--ok:#34c38f;--input:#10161b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,"Segoe UI",Roboto,sans-serif}
+header{display:flex;gap:14px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+header h1{font-size:17px;margin:0 8px 0 0}
+header a{color:var(--accent)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px;padding:16px 20px}
+@media (max-width:960px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card h2{font-size:14px;margin:0 0 10px}
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+input,select,textarea{width:100%;background:var(--input);color:var(--text);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:inherit}
+textarea{resize:vertical}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:7px;padding:7px 11px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.danger{color:var(--err)}
+button.mini{padding:3px 8px;font-size:12px;white-space:nowrap}
+a.dl{display:block;text-align:center;text-decoration:none;font-size:12px;padding:4px 8px;border-radius:7px;font-weight:600;
+  background:var(--accent);border:1px solid var(--accent);color:#fff}
+a.dl:hover{filter:brightness(1.12)}
+.capbar{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.capbar .mini{flex:none;white-space:nowrap}
+td.src{min-width:360px}
+td.src > a{font-weight:600}
+.capwrap{margin-top:8px;height:160px;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;
+  background:var(--input);overflow:hidden;transition:border-color .15s}
+.capwrap:focus-within,.capwrap:hover{border-color:var(--accent)}
+.caphead{display:flex;align-items:center;gap:6px;padding:6px 11px;font-size:11.5px;color:var(--muted);
+  border-bottom:1px solid var(--line);background:var(--accent-2)}
+.caphead b{color:var(--text);font-weight:600}
+.caphead .cnt{margin-left:auto}
+textarea.cap{flex:1;min-height:0;border:0;border-radius:0;background:transparent;padding:10px 12px;
+  font-size:13px;line-height:1.6;resize:none;outline:none;white-space:pre-wrap}
+textarea.cap::-webkit-scrollbar{width:8px}
+textarea.cap::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
+textarea.cap::-webkit-scrollbar-thumb:hover{background:var(--muted)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tabs button.on{background:var(--accent-2);border-color:var(--accent);font-weight:600}
+.muted{color:var(--muted);font-size:12px}
+.tablewrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:780px}
+th,td{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600}
+.st{font-size:12px;white-space:nowrap}.st.ok{color:var(--ok)}.st.err{color:var(--err)}.st.run{color:var(--warn)}
+.bar{height:5px;background:var(--line);border-radius:3px;margin-top:5px;overflow:hidden;width:140px}.bar>i{display:block;height:100%;background:var(--accent)}
+.kind{font-size:11px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;white-space:nowrap}
+video.res{width:130px;max-height:232px;object-fit:contain;border-radius:6px;background:#000;cursor:pointer;display:block}
+.logs{font:11.5px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap;color:var(--muted);max-height:180px;overflow:auto;margin-top:6px}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);padding:14px;width:min(900px,94vw)}
+dialog pre{white-space:pre-wrap;font:14px/1.6 Georgia,serif;max-height:68vh;overflow:auto;margin:10px 0}
+dialog video{max-width:100%;max-height:75vh;display:block;margin:auto}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+/* khung xem ôm sát ảnh/video (dọc thì khung hẹp) */
+#idlg,#vdlg{width:fit-content;max-width:94vw;padding:10px}
+#idlg img{display:block;max-width:90vw;max-height:82vh;border-radius:8px;cursor:zoom-out}
+#vdlg video{max-height:82vh;border-radius:8px}
+.dlgbar{width:0;min-width:100%;margin-top:8px;display:flex;align-items:center;gap:6px}
+.dlgbar .muted{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pane{border-top:1px dashed var(--line);margin-top:14px;padding-top:6px}
+.pane-h{font-weight:600;font-size:13px;margin-top:4px}
+img.res{width:130px;aspect-ratio:4/5;object-fit:contain;border-radius:6px;background:#000;cursor:pointer;display:block}
+.warnbox{border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:8px 10px;font-size:12.5px;margin-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>📺 YouTube Studio</h1>
+  <a href="/batch">Tạo video hàng loạt</a>
+  <a href="/admin" target="_blank">Trang quản trị</a>
+  <span style="flex:1"></span>
+  <span class="muted" id="topInfo"></span>
+</header>
+
+<main>
+<section>
+  <div class="card">
+    <div class="muted" style="margin-bottom:6px">Mỗi link làm những việc nào? (chọn 1 hoặc kết hợp nhiều)</div>
+    <div class="tabs">
+      <button data-part="story" class="on">📖 Story</button>
+      <button data-part="video">🎬 Video</button>
+      <button data-part="image">🖼 Ảnh 4:5 từ thumbnail</button>
+      <span style="border-left:1px solid var(--line);margin:0 4px"></span>
+      <button data-part="remake" title="Dán link Reel Facebook / TikTok / YouTube — Muse làm lại một video tương tự">🔁 Làm lại từ Reel/video</button>
+    </div>
+
+    <label id="urlsLabel">Link YouTube (mỗi dòng 1 link — mỗi link chạy thành 1 việc riêng)</label>
+    <textarea id="urls" rows="4" placeholder="https://www.youtube.com/watch?v=...&#10;https://youtu.be/...&#10;https://www.youtube.com/shorts/..."></textarea>
+
+    <div id="pane-story" class="pane">
+      <div class="pane-h">📖 Story</div>
+      <div class="grid2">
+        <div><label>Số ký tự transcript tối đa lấy về</label><input id="sMaxChars" type="number" min="500" step="500" value="15000"></div>
+        <div class="grid2">
+          <div><label>Số từ tối thiểu</label><input id="sMin" type="number" min="1000" step="500" value="5000"></div>
+          <div><label>Số từ tối đa</label><input id="sMax" type="number" min="1000" step="500" value="10000"></div>
+        </div>
+      </div>
+      <label>Yêu cầu thêm cho story (tuỳ chọn — thể loại, giọng văn, ngôi kể…)</label>
+      <textarea id="sPrompt" rows="3" placeholder="VD: Kể ở ngôi thứ nhất, giọng hồi hộp, dành cho kênh truyện audio; nhân vật chính là bà lão 70 tuổi…"></textarea>
+      <p class="muted">Muse viết dàn ý trước rồi viết từng chương (~1.100 từ/chương) cho tới khi đủ số từ. Story 5–10k từ thường mất 15–40 phút mỗi link.</p>
+    </div>
+
+    <div id="pane-video" class="pane" hidden>
+      <div class="pane-h">🎬 Video</div>
+      <div class="grid2">
+        <div><label>Số ký tự transcript tối đa lấy về</label><input id="vMaxChars" type="number" min="200" step="100" value="3000"></div>
+        <div class="grid2">
+          <div><label>Thời lượng</label>
+            <select id="vSeconds">
+              <option value="5">5 giây (1 clip)</option><option value="6">6 giây (1 clip)</option>
+              <option value="8">8 giây (1 clip)</option><option value="10">10 giây (1 clip)</option>
+              <option value="15" selected>15 giây (ghép 2 clip)</option><option value="20">20 giây (ghép 2 clip)</option>
+            </select></div>
+          <div><label>Tỉ lệ</label>
+            <select id="vAspect"><option value="9:16">9:16 dọc</option><option value="16:9">16:9 ngang</option></select></div>
+        </div>
+      </div>
+      <label>Prompt làm video (Muse dựa vào đây + transcript để viết cảnh)</label>
+      <textarea id="vPrompt" rows="3" placeholder="VD: Tái hiện khoảnh khắc kịch tính nhất trong câu chuyện, phong cách điện ảnh, máy quay chậm, ánh sáng hoàng hôn"></textarea>
+      <label class="row" style="color:var(--text);font-size:13px"><input type="checkbox" id="vThumb" checked style="width:auto"> Dùng ảnh thumbnail làm tham chiếu (không lấy được thì chỉ dựa transcript)</label>
+      <p class="muted">Video &gt; 10 giây: clip 2 lấy khung hình cuối của clip 1 làm tham chiếu để nối liền, rồi ghép và cắt đúng thời lượng.</p>
+      <div class="warnbox" id="ffWarn" hidden>⚠ Máy chưa có ffmpeg nên không ghép được video &gt; 10 giây. Chọn 10 giây trở xuống.</div>
+    </div>
+
+    <div id="pane-remake" class="pane" hidden>
+      <div class="pane-h">🔁 Làm lại từ Reel/video</div>
+      <p class="muted" style="margin:4px 0 0">Tool tải video gốc (Reel Facebook, TikTok, YouTube…), gửi cho Muse làm video tham chiếu kèm vài khung hình chính, rồi Muse tạo <b>video mới tương tự</b> (cùng bối cảnh, phong cách, cách quay — hình vẽ mới, không copy). Video gốc dài quá 60 giây chỉ lấy 60 giây đầu.</p>
+      <div class="grid2">
+        <div><label>Thời lượng bản mới</label>
+          <select id="rSeconds">
+            <option value="5">5 giây (1 clip)</option><option value="6">6 giây (1 clip)</option>
+            <option value="8">8 giây (1 clip)</option><option value="10">10 giây (1 clip)</option>
+            <option value="15" selected>15 giây (ghép 2 clip)</option><option value="20">20 giây (ghép 2 clip)</option>
+          </select></div>
+        <div><label>Tỉ lệ</label>
+          <select id="rAspect"><option value="auto" selected>Theo video gốc</option><option value="9:16">9:16 dọc</option><option value="16:9">16:9 ngang</option></select></div>
+      </div>
+      <label>Muốn thay đổi gì so với bản gốc? (tuỳ chọn)</label>
+      <textarea id="rPrompt" rows="3" placeholder="VD: Giữ nguyên câu chuyện nhưng đổi bối cảnh sang mùa đông tuyết rơi; con rồng màu bạc thay vì đỏ"></textarea>
+      <label class="row" style="color:var(--text);font-size:13px"><input type="checkbox" id="rFrames" checked style="width:auto"> Gửi kèm 3 khung hình chính của video gốc (bám sát hơn)</label>
+      <p class="muted">Video gốc phải công khai. Muse không làm lại người thật/người nổi tiếng; không có giọng nói.</p>
+    </div>
+
+    <div id="pane-image" class="pane" hidden>
+      <div class="pane-h">🖼 Ảnh từ thumbnail</div>
+      <div class="grid2">
+        <div><label>Tỉ lệ ảnh</label>
+          <select id="iAspect"><option value="4:5" selected>4:5 dọc (Facebook/Instagram)</option><option value="9:16">9:16 dọc</option><option value="1:1">1:1 vuông</option><option value="3:4">3:4 dọc</option></select></div>
+        <div style="display:flex;align-items:flex-end"><button class="mini" id="iReset" type="button">↺ Dùng lại prompt mặc định</button></div>
+      </div>
+      <label>Prompt tạo ảnh (thumbnail YouTube được gửi kèm làm ảnh gốc)</label>
+      <textarea id="iPrompt" rows="4"></textarea>
+      <p class="muted">Muse không chỉnh ảnh có người thật/người nổi tiếng — thumbnail như vậy có thể bị từ chối.</p>
+    </div>
+
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="btnStart">🚀 Bắt đầu</button>
+      <span class="muted" id="startMsg"></span>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <div class="row" style="justify-content:space-between">
+      <h2 style="margin:0">Việc đang chạy &amp; kết quả</h2>
+      <div class="row">
+        <select id="filter" style="width:auto"><option value="">Tất cả</option><option value="story">Có story</option><option value="video">Có video</option><option value="image">Có ảnh</option><option value="remake">Làm lại video</option></select>
+        <button class="mini" id="btnRefresh">↻ Làm mới</button>
+      </div>
+    </div>
+    <div class="tablewrap" style="margin-top:8px">
+      <table>
+        <thead><tr><th>Loại</th><th style="width:30%">Video nguồn</th><th>Trạng thái</th><th>Kết quả</th><th></th></tr></thead>
+        <tbody id="jobs"><tr><td colspan="5" class="muted">Đang tải…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<aside>
+  <div class="card">
+    <h2>⚙️ Thiết lập chung</h2>
+    <label>API key (MUSE2API_KEY trong file .env)</label>
+    <input id="apiKey" type="password" placeholder="m2a_..." autocomplete="off">
+    <label>Proxy xoay để lấy phụ đề &amp; thumbnail (trống = kết nối thẳng)</label>
+    <input id="proxy" type="text" spellcheck="false" autocomplete="off" placeholder="ip:port:user:pass hoặc socks5://user:pass@ip:port">
+    <p class="muted">Chỉ dùng để tải phụ đề/ảnh từ YouTube. Muse vẫn chạy theo proxy riêng của từng tài khoản. Nếu YouTube báo chặn IP, điền proxy xoay vào đây — tool tự thử lại 3 lần.</p>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h2>💡 Gợi ý</h2>
+    <p class="muted" style="margin:0">• Mỗi lúc chạy tối đa 2 link; link còn lại tự xếp hàng.<br>
+    • Đóng trang vẫn chạy (chạy trên server). Tắt cửa sổ đen là dừng.<br>
+    • Story lưu ở <code>data\stories\</code>; video lưu ở Thư viện media.<br>
+    • Video nguồn phải có phụ đề (CC hoặc tự động).</p>
+  </div>
+</aside>
+</main>
+
+<dialog id="dlg">
+  <div class="row" style="justify-content:space-between">
+    <b id="dlgTitle"></b>
+    <div class="row"><button class="mini" id="dlgCopy">📋 Sao chép</button><button class="mini" id="dlgDown">⬇ Tải .txt</button><button class="mini" onclick="dlg.close()">Đóng</button></div>
+  </div>
+  <div class="muted" id="dlgMeta"></div>
+  <pre id="dlgText"></pre>
+</dialog>
+<dialog id="idlg"><img id="idlgImg" alt="" onclick="idlg.close()"><div class="dlgbar">
+  <span class="muted" id="idlgMeta"></span><a class="dl" id="idlgDown" href="#" download>⬇ Tải ảnh</a><button class="mini" onclick="idlg.close()">Đóng</button></div></dialog>
+<dialog id="vdlg"><video id="vdlgVideo" controls autoplay></video><div class="dlgbar"><span class="muted"></span><a class="dl" id="vdlgDown" href="#" download>⬇ Tải video</a><button class="mini" onclick="vdlg.close()">Đóng</button></div></dialog>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const LS = "m2a_studio_v1";
+function sget(k){ try{ return localStorage.getItem(k); }catch(_){ return null; } }
+function sset(k,v){ try{ localStorage.setItem(k,v); }catch(_){} }
+let parts = new Set(["story"]), jobsCache = [], hasFfmpeg = true, openLogs = new Set();
+const DEFAULT_IMG_PROMPT = "Hãy mở rộng (outpaint) khung hình ảnh này sang tỷ lệ dọc 4:5 bằng cách tạo thêm nội dung bối cảnh phía trên và phía dưới khớp tự nhiên với ảnh gốc (ánh sáng, phong cách, không gian). Giữ nguyên toàn bộ cảnh gốc ở giữa, tuyệt đối không crop, không làm mờ viền, không thay đổi nhân vật. Nếu ảnh gốc có chữ, logo hay watermark thì xóa chúng đi.";
+const PART_LABEL = {story: "📖 Story", video: "🎬 Video", image: "🖼 Ảnh", remake: "🔁 Làm lại"};
+
+const FIELDS = ["sMaxChars","sMin","sMax","sPrompt","vMaxChars","vSeconds","vAspect","vPrompt","iAspect","iPrompt",
+                "rSeconds","rAspect","rPrompt","proxy"];
+function loadForm(){
+  $("#iPrompt").value = DEFAULT_IMG_PROMPT;
+  try{
+    const d = JSON.parse(sget(LS) || "{}");
+    FIELDS.forEach(id => { if (d[id] !== undefined && d[id] !== "") $("#" + id).value = d[id]; });
+    if (d.vThumb !== undefined) $("#vThumb").checked = d.vThumb;
+    if (d.rFrames !== undefined) $("#rFrames").checked = d.rFrames;
+    if (Array.isArray(d.parts) && d.parts.length) parts = new Set(d.parts);
+    else if (d.tab) parts = new Set([d.tab]);
+  }catch(_){}
+  $("#apiKey").value = sget("m2a_batch_v1_key") || sget("muse2api_key") || "";
+}
+function saveForm(){
+  const d = {parts: [...parts], vThumb: $("#vThumb").checked, rFrames: $("#rFrames").checked};
+  FIELDS.forEach(id => d[id] = $("#" + id).value);
+  sset(LS, JSON.stringify(d));
+  sset("m2a_batch_v1_key", $("#apiKey").value.trim());
+}
+function key(){ return $("#apiKey").value.trim(); }
+async function api(path, opts = {}){
+  const res = await fetch(path, {...opts, headers: {"Content-Type":"application/json","Authorization":"Bearer " + key(), ...(opts.headers||{})}});
+  let body = null; try{ body = await res.json(); }catch(_){}
+  if (!res.ok){
+    const m = body && (body.detail || body.error) || res.statusText;
+    throw new Error(res.status === 401 ? "Sai hoặc thiếu API key" : (typeof m === "string" ? m : JSON.stringify(m)));
+  }
+  return body;
+}
+function applyParts(){
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", parts.has(b.dataset.part)));
+  ["story","video","image","remake"].forEach(p => $("#pane-" + p).hidden = !parts.has(p));
+  const names = ["story","video","image","remake"].filter(p => parts.has(p))
+    .map(p => ({story:"Story",video:"Video",image:"Ảnh",remake:"Làm lại video"})[p]);
+  const rm = parts.has("remake");
+  $("#urlsLabel").textContent = rm ? "Link Reel Facebook / TikTok / YouTube (mỗi dòng 1 link)"
+                                   : "Link YouTube (mỗi dòng 1 link — mỗi link chạy thành 1 việc riêng)";
+  $("#urls").placeholder = rm ? "https://www.facebook.com/reel/...\nhttps://www.tiktok.com/@.../video/...\nhttps://www.youtube.com/shorts/..."
+                              : "https://www.youtube.com/watch?v=...\nhttps://youtu.be/...\nhttps://www.youtube.com/shorts/...";
+  $("#btnStart").textContent = names.length ? "🚀 Bắt đầu: " + names.join(" + ") : "Chọn ít nhất 1 việc";
+  $("#btnStart").disabled = !names.length;
+  $("#ffWarn").hidden = !parts.has("video") || hasFfmpeg;
+}
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  const p = b.dataset.part;
+  if (parts.has(p)) parts.delete(p);
+  else if (p === "remake") parts = new Set(["remake"]);        // chế độ riêng, không kết hợp
+  else { parts.delete("remake"); parts.add(p); }
+  applyParts(); saveForm();
+});
+$("#iReset").onclick = () => { $("#iPrompt").value = DEFAULT_IMG_PROMPT; saveForm(); };
+FIELDS.concat(["vThumb","rFrames","apiKey"]).forEach(id => $("#" + id).addEventListener("change", () => { saveForm(); if (id === "apiKey") refresh(); }));
+
+$("#btnStart").onclick = async () => {
+  if (!key()) return alert("Nhập API key trước (MUSE2API_KEY trong file .env).");
+  const urls = $("#urls").value.trim();
+  if (!urls) return alert(parts.has("remake") ? "Dán ít nhất 1 link video." : "Dán ít nhất 1 link YouTube.");
+  const opts = {proxy: $("#proxy").value.trim()};
+  if (parts.has("story")){
+    const mn = +$("#sMin").value, mx = +$("#sMax").value;
+    if (mx < mn) return alert("Story: số từ tối đa phải ≥ tối thiểu.");
+    opts.story = {max_chars: +$("#sMaxChars").value, min_words: mn, max_words: mx, prompt: $("#sPrompt").value};
+  }
+  if (parts.has("video")){
+    if (!hasFfmpeg && +$("#vSeconds").value > 10) return alert("Máy chưa có ffmpeg: chọn 10 giây trở xuống.");
+    opts.video = {max_chars: +$("#vMaxChars").value, seconds: +$("#vSeconds").value, aspect: $("#vAspect").value,
+                  prompt: $("#vPrompt").value, use_thumb: $("#vThumb").checked};
+  }
+  if (parts.has("image")) opts.image = {aspect: $("#iAspect").value, prompt: $("#iPrompt").value.trim() || DEFAULT_IMG_PROMPT};
+  if (parts.has("remake")){
+    if (!hasFfmpeg) return alert("Máy chưa có ffmpeg nên không xử lý được video gốc.");
+    opts.remake = {seconds: +$("#rSeconds").value, aspect: $("#rAspect").value, prompt: $("#rPrompt").value,
+                   use_frames: $("#rFrames").checked};
+  }
+  saveForm();
+  const btn = $("#btnStart"); btn.disabled = true;
+  try{
+    const r = await api("/studio/jobs", {method:"POST", body: JSON.stringify({parts: [...parts], urls, opts})});
+    $("#startMsg").textContent = `Đã thêm ${r.jobs.length} việc` + (r.errors.length ? ` · lỗi: ${r.errors.join("; ")}` : "");
+    $("#urls").value = "";
+    refresh();
+  }catch(e){ $("#startMsg").textContent = "❌ " + e.message; }
+  finally{ btn.disabled = false; }
+};
+
+const ST = {queued:["⏳ Chờ","run"], running:["⚙ Đang chạy","run"], completed:["✅ Xong","ok"], failed:["❌ Lỗi","err"]};
+const jobParts = (j) => j.parts || [j.kind];
+const sub = (j, p) => { const o = j.opts || {}; return (o[p] && typeof o[p] === "object") ? o[p] : o; };
+/* Chỉ vẽ lại dòng nào thay đổi — tránh tạo lại khung video mỗi lần làm mới (gây giật/nhảy trang) */
+const rowCache = new Map();
+function render(){
+  const f = $("#filter").value;
+  const list = jobsCache.filter(j => !f || jobParts(j).includes(f));
+  const tb = $("#jobs");
+  if (!list.length){
+    rowCache.clear();
+    tb.innerHTML = `<tr><td colspan="5" class="muted">Chưa có việc nào.</td></tr>`;
+    return;
+  }
+  [...tb.children].forEach(tr => { if (!tr.dataset.id) tr.remove(); });
+  const existing = new Map([...tb.children].map(tr => [tr.dataset.id, tr]));
+  let prev = null;
+  for (const j of list){
+    const html = rowHtml(j);
+    let tr = existing.get(j.id);
+    if (!tr){
+      tr = document.createElement("tr"); tr.dataset.id = j.id; tr.innerHTML = html;
+    } else if (rowCache.get(j.id) !== html){
+      const lg = tr.querySelector(".logs"), top = lg ? lg.scrollTop : null;
+      const vid = tr.querySelector("video.res");
+      tr.innerHTML = html;
+      // giữ nguyên khung video cũ nếu cùng file (không nạp lại)
+      const nv = tr.querySelector("video.res");
+      if (vid && nv && vid.dataset.src === nv.dataset.src) nv.replaceWith(vid);
+      const lg2 = tr.querySelector(".logs");
+      if (lg2 && top !== null) lg2.scrollTop = top;
+    }
+    rowCache.set(j.id, html);
+    existing.delete(j.id);
+    const want = prev ? prev.nextSibling : tb.firstChild;
+    if (want !== tr) tb.insertBefore(tr, want);
+    prev = tr;
+  }
+  existing.forEach((tr, id) => { tr.remove(); rowCache.delete(id); });
+  requestAnimationFrame(alignCaps);
+}
+/* Kéo đáy ô caption thẳng hàng với đáy video/ảnh kết quả cùng dòng */
+function alignCaps(){
+  document.querySelectorAll("#jobs tr").forEach(tr => {
+    const w = tr.querySelector(".capwrap"); if (!w) return;
+    const m = tr.querySelector("td:nth-child(4) .res");
+    let h = 160;
+    if (m && m.offsetHeight > 40){
+      h = Math.max(90, Math.round(m.getBoundingClientRect().bottom - w.getBoundingClientRect().top));
+    }
+    if (w.style.height !== h + "px") w.style.height = h + "px";
+  });
+}
+window.addEventListener("resize", () => requestAnimationFrame(alignCaps));
+function rowHtml(j){
+  {
+    const [label, cls] = ST[j.status] || [j.status, ""];
+    const busy = j.status === "running" || j.status === "queued";
+    const r = j.result || {};
+    const ps = jobParts(j), done = j.done_parts || (j.status === "completed" ? ps : []), perr = j.part_errors || {};
+    const n = (x) => (x || 0).toLocaleString("vi-VN");
+    const blocks = [], optLines = [];
+    for (const p of ps){
+      const o = sub(j, p);
+      let b = "";
+      if (p === "story"){
+        optLines.push(`Story ${n(o.min_words)}–${n(o.max_words)} từ · transcript ≤ ${n(o.max_chars)} ký tự`);
+        if (r.file) b = `<b>${esc(r.title)}</b><div class="muted">${n(r.words)} từ · ${r.chapters||"?"} chương</div>
+          <div class="row" style="margin-top:4px"><button class="mini" data-act="view" data-file="${esc(r.file)}" data-title="${esc(r.title)}">👁 Xem / sao chép</button>
+          <button class="mini" data-act="down" data-file="${esc(r.file)}">⬇ .txt</button></div>`;
+        else if (r.words) b = `<span class="muted">${esc(r.title||"")} · đã viết ${n(r.words)} từ…</span>`;
+      } else if (p === "video"){
+        optLines.push(`Video ${o.seconds}s · ${o.aspect} · transcript ≤ ${n(o.max_chars)} ký tự${o.use_thumb===false?" · không thumb":""}`);
+        if (r.video) b = `<video class="res" style="aspect-ratio:${o.aspect === "16:9" ? "16/9" : "9/16"}" src="${esc(r.video)}" muted preload="metadata" data-act="play" data-src="${esc(r.video)}"></video>
+          <a class="muted" href="${esc(r.video)}" download="${esc(r.filename||"video.mp4")}">⬇ Tải video</a>`;
+        else if (r.clips && r.clips.length) b = `<span class="muted">Xong ${r.clips.length} clip…</span>`;
+      } else if (p === "remake"){
+        const src = j.source ? ` · gốc ${j.source.duration}s ${j.source.width}×${j.source.height}` : "";
+        optLines.push(`Làm lại ${o.seconds}s · ${o.aspect === "auto" ? "tỉ lệ theo gốc" : o.aspect}${o.use_frames === false ? " · không khung hình" : ""}${src}`);
+        if (r.video) b = `<video class="res" style="aspect-ratio:${r.aspect === "16:9" ? "16/9" : "9/16"}" src="${esc(r.video)}" muted preload="metadata" data-act="play" data-src="${esc(r.video)}"></video>
+          <a class="muted" href="${esc(r.video)}" download="${esc(r.filename||"video.mp4")}">⬇ Tải video</a>`;
+        else if (r.clips && r.clips.length) b = `<span class="muted">Xong ${r.clips.length} clip…</span>`;
+      } else if (p === "image"){
+        optLines.push(`Ảnh ${o.aspect || "4:5"} từ thumbnail`);
+        if (r.image) b = `<img class="res" src="${esc(r.image)}" alt="" title="Bấm để xem ảnh lớn" data-act="img" data-src="${esc(r.image)}" data-name="${esc(r.image_filename||"anh.png")}">
+          <a class="muted" href="${esc(r.image)}" download="${esc(r.image_filename||"anh.png")}">⬇ Tải ảnh</a>`;
+      }
+      if (!b && perr[p]) b = `<span class="st err">❌ ${esc(perr[p]).slice(0, 160)}</span>`;
+      if (!b && !done.includes(p)) b = `<span class="muted">…</span>`;
+      if (ps.length > 1) b = `<div style="margin-bottom:8px"><div class="muted"><b>${PART_LABEL[p]}</b></div>${b}</div>`;
+      blocks.push(b);
+    }
+    const result = blocks.join("");
+    const o = j.opts || {};
+    const optTxt = optLines.join(" · ");
+    const logsOpen = openLogs.has(j.id);
+    return `
+      <td>${ps.map(p => `<span class="kind" style="display:inline-block;margin:0 2px 3px 0">${PART_LABEL[p]}</span>`).join("")}</td>
+      <td class="src"><a href="${esc(j.url)}" target="_blank">${esc(j.title || j.url)}</a>
+        <div class="capbar"><div class="muted">${esc(optTxt)}${o.proxy ? " · proxy " + esc(o.proxy) : ""}</div>
+          ${typeof j.caption === "string" ? `<button class="mini" data-act="copycap" data-id="${j.id}" title="Sao chép caption gốc">📋 Sao chép</button>` : ""}</div>
+        ${typeof j.caption === "string" ? `<div class="capwrap"><div class="caphead">📝 <b>Caption gốc</b><span class="cnt">${j.caption.length.toLocaleString("vi-VN")} ký tự</span></div>
+          <textarea class="cap" readonly placeholder="Video gốc không có caption">${esc(j.caption)}</textarea></div>`
+          : (ps.includes("remake") ? `<div class="muted">Đang lấy caption…</div>` : "")}
+        ${j.transcript_chars ? `<div class="muted">Transcript ${j.transcript_chars.toLocaleString("vi-VN")} ký tự (${esc(j.transcript_lang||"")})</div>` : ""}</td>
+      <td><div class="st ${cls}">${label}${busy ? " " + (j.progress||0) + "%" : ""}</div>
+        ${busy ? `<div class="bar"><i style="width:${j.progress||0}%"></i></div>` : ""}
+        <div class="muted" style="max-width:260px">${esc(j.status === "failed" ? j.error : j.step || "")}</div>
+        <button class="mini" data-act="logs" data-id="${j.id}" style="margin-top:4px">${logsOpen ? "Ẩn" : "Xem"} nhật ký</button>
+        ${logsOpen ? `<div class="logs">${esc((j.logs||[]).join("\n"))}${j.scenes ? "\n\nCảnh Muse viết:\n" + esc(j.scenes.map((s,i)=>`${i+1}. ${s}`).join("\n")) : ""}</div>` : ""}</td>
+      <td>${result}</td>
+      <td><div class="row" style="flex-direction:column;align-items:stretch">
+        ${j.status === "failed" || j.status === "completed" ? `<button class="mini" data-act="retry" data-id="${j.id}">↻ Chạy lại</button>` : ""}
+        ${!busy ? `<button class="mini danger" data-act="del" data-id="${j.id}">✕ Xoá</button>` : ""}
+        ${r.video ? `<a class="dl" style="margin-top:6px" href="${esc(r.video)}" download="${esc(r.filename||"video.mp4")}">⬇ Tải video</a>` : ""}
+        ${r.image ? `<a class="dl" style="margin-top:6px" href="${esc(r.image)}" download="${esc(r.image_filename||"anh.png")}">⬇ Tải ảnh</a>` : ""}
+        ${r.file ? `<button class="mini" style="margin-top:6px" data-act="down" data-file="${esc(r.file)}">⬇ Tải story .txt</button>` : ""}</div></td>`;
+  }
+}
+$("#jobs").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const act = b.dataset.act;
+  try{
+    if (act === "logs"){ openLogs.has(b.dataset.id) ? openLogs.delete(b.dataset.id) : openLogs.add(b.dataset.id); render(); }
+    if (act === "retry"){ await api(`/studio/jobs/${b.dataset.id}/retry`, {method:"POST"}); refresh(); }
+    if (act === "del"){ if (confirm("Xoá việc này và XOÁ LUÔN các file đã tạo (story, video, ảnh, clip, video gốc)?\nKhông khôi phục được — tải về trước nếu cần giữ.")){ await api(`/studio/jobs/${b.dataset.id}`, {method:"DELETE"}); refresh(); } }
+    if (act === "copycap"){
+      const j = jobsCache.find(x => x.id === b.dataset.id), txt = (j && j.caption) || "";
+      if (!txt) return alert("Video gốc không có caption");
+      try{ await navigator.clipboard.writeText(txt); }
+      catch(_){ const ta = b.closest("td").querySelector("textarea.cap"); ta.select(); document.execCommand("copy"); }
+      b.textContent = "✓ Đã chép"; setTimeout(() => { b.textContent = "📋 Sao chép"; }, 1500);
+    }
+    if (act === "img"){
+      const im = $("#idlgImg"); im.src = b.dataset.src;
+      im.onload = () => { $("#idlgMeta").textContent = `${b.dataset.name} · ${im.naturalWidth}×${im.naturalHeight}`; };
+      $("#idlgMeta").textContent = b.dataset.name;
+      $("#idlgDown").href = b.dataset.src; $("#idlgDown").download = b.dataset.name;
+      $("#idlg").showModal();
+    }
+    if (act === "play"){ $("#vdlgVideo").src = b.dataset.src; $("#vdlgDown").href = b.dataset.src;
+      $("#vdlgDown").download = b.dataset.src.split("/").pop(); $("#vdlg").showModal(); }
+    if (act === "view" || act === "down"){
+      const d = await api(`/studio/stories/${encodeURIComponent(b.dataset.file)}`);
+      if (act === "down") return downloadText(d.text, d.name);
+      $("#dlgTitle").textContent = b.dataset.title || d.name;
+      $("#dlgMeta").textContent = `${d.name} · ${d.text.split(/\s+/).filter(Boolean).length.toLocaleString("vi-VN")} từ`;
+      $("#dlgText").textContent = d.text;
+      $("#dlgCopy").onclick = async () => { try{ await navigator.clipboard.writeText(d.text); $("#dlgCopy").textContent = "✓ Đã sao chép"; }catch(_){ alert("Không sao chép được — bôi đen và Ctrl+C"); } };
+      $("#dlgDown").onclick = () => downloadText(d.text, d.name);
+      $("#dlg").showModal();
+    }
+  }catch(err){ alert(err.message); }
+});
+function downloadText(text, name){
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], {type: "text/plain;charset=utf-8"}));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+/* bấm ra ngoài khung để đóng; đóng video thì dừng phát */
+["#idlg","#vdlg"].forEach(id => $(id).addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); }));
+$("#vdlg").addEventListener("close", () => $("#vdlgVideo").pause());
+$("#filter").onchange = render;
+$("#btnRefresh").onclick = refresh;
+
+async function refresh(){
+  if (!key()){ $("#jobs").innerHTML = `<tr><td colspan="5" class="muted">Nhập API key ở cột phải để bắt đầu.</td></tr>`; return; }
+  try{
+    const d = await api("/studio/jobs");
+    jobsCache = d.jobs || [];
+    const ff = d.ffmpeg !== false;
+    if (ff !== hasFfmpeg){ hasFfmpeg = ff; applyParts(); }
+    const run = jobsCache.filter(j => j.status === "running").length, q = jobsCache.filter(j => j.status === "queued").length;
+    $("#topInfo").textContent = `Đang chạy ${run} · chờ ${q} · tổng ${jobsCache.length}`;
+    render();
+  }catch(e){ $("#jobs").innerHTML = `<tr><td colspan="5" class="muted">⚠ ${esc(e.message)}</td></tr>`; }
+}
+loadForm(); applyParts(); refresh(); setInterval(refresh, 4000);
+</script>
+</body>
+</html>

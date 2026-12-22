@@ -1,0 +1,14 @@
+# Thư viện Python cho web app Đăng Story.
+# Chay_WebApp.bat (Windows) / Chay_WebApp.command (macOS) tự kiểm tra +
+# cài các gói này qua check_deps.py (máy mới chưa có gì cũng chạy được).
+# Cài tay khi cần:
+#   py -m pip install -r app/requirements.txt            (Windows)
+#   python3 -m pip install -r app/requirements.txt      (macOS/Linux)
+# Giữ danh sách này khớp với CHECKS trong check_deps.py.
+requests[socks]
+Pillow
+yt-dlp
+youtube-transcript-api
+curl_cffi
+playwright
+tzdata

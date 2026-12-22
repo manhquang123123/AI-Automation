@@ -1,0 +1,2 @@
+# Giữ nguyên byte của file (.bat cần CRLF, .command cần LF)
+* -text

@@ -1,0 +1,16 @@
+# Du lieu rieng: token, cookie, key, bai viet
+data/
+muse2api/data/
+muse2api/.venv/
+muse2api/.env
+*.env
+__pycache__/
+*.pyc
+*.db
+*.log
+*.new
+accounts*.json
+s3_config.json
+.mcp.json
+venv/
+*.zip

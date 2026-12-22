@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tạo video hàng loạt · Muse2API</title>
+<style>
+:root{--bg:#f4f6f8;--panel:#fff;--text:#16202a;--muted:#5b6876;--line:#dde3ea;--accent:#0f7b5f;--accent-2:#e8f5f0;--warn:#b26a00;--err:#c0392b;--ok:#0f7b5f;--input:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1418;--panel:#171e24;--text:#e6edf3;--muted:#93a1ae;--line:#2a343d;--accent:#34c38f;--accent-2:#17322a;--warn:#f0a030;--err:#ff6b5b;--ok:#34c38f;--input:#10161b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,"Segoe UI",Roboto,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+header h1{font-size:17px;margin:0 12px 0 0}
+header a{color:var(--accent)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;padding:16px 20px}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card h2{font-size:14px;margin:0 0 10px}
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+input,select,textarea{width:100%;background:var(--input);color:var(--text);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:inherit}
+textarea{resize:vertical;min-height:110px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>*{flex:0 0 auto}
+button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:7px;padding:7px 11px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.danger{color:var(--err)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:14px;text-align:center;color:var(--muted);margin-top:10px}
+.drop.over{border-color:var(--accent);background:var(--accent-2)}
+.tablewrap{overflow-x:auto;margin-top:12px}
+table{width:100%;border-collapse:collapse;min-width:760px}
+th,td{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600}
+td textarea{min-height:56px;font-size:13px}
+.thumb{width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--line);display:block}
+.noimg{width:56px;height:56px;border-radius:6px;border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:11px;cursor:pointer;text-align:center}
+.st{font-size:12px;white-space:nowrap}
+.st.ok{color:var(--ok)} .st.err{color:var(--err)} .st.run{color:var(--warn)}
+.bar{height:5px;background:var(--line);border-radius:3px;margin-top:5px;overflow:hidden;width:110px}
+.bar>i{display:block;height:100%;background:var(--accent);width:0}
+video.res{width:120px;max-height:214px;object-fit:contain;border-radius:6px;background:#000;cursor:pointer;display:block}
+.muted{color:var(--muted);font-size:12px}
+.tabs{display:flex;gap:6px;margin-bottom:8px}
+.tabs button.on{background:var(--accent-2);border-color:var(--accent)}
+.stats{display:flex;gap:14px;font-size:12px;color:var(--muted)}
+.stats b{color:var(--text)}
+#log{font:12px/1.4 ui-monospace,Consolas,monospace;max-height:160px;overflow:auto;white-space:pre-wrap;color:var(--muted)}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);padding:10px;max-width:92vw}
+dialog video{max-width:86vw;max-height:80vh;display:block}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎬 Tạo video hàng loạt</h1>
+  <a href="/studio">📺 YouTube Studio</a>
+  <a href="/admin" target="_blank">Trang quản trị (tài khoản)</a>
+  <span class="stats" id="stats"></span>
+  <span style="flex:1"></span>
+  <span class="muted" id="accInfo"></span>
+</header>
+
+<main>
+<section>
+  <div class="card">
+    <div class="tabs">
+      <button data-tab="lines" class="on">📝 Prompt theo dòng</button>
+      <button data-tab="fixed">📌 Prompt cố định (chung)</button>
+    </div>
+    <div id="tab-lines">
+      <textarea id="lines" placeholder="Mỗi dòng = 1 video. Ví dụ:&#10;Cô gái cầm ly cà phê đi dạo phố Hà Nội buổi sáng, ánh nắng dịu&#10;Cận cảnh đôi giày thể thao trắng xoay 360 độ trên nền studio"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button id="btnAddLines">➕ Tạo luồng theo từng dòng</button>
+        <button id="btnAssignLines">🎯 Gán dòng vào luồng có sẵn</button>
+        <button id="btnReplaceLines">🔄 Thay mới bảng</button>
+        <button id="btnTxt">📂 Nạp file .txt</button>
+        <input type="file" id="fileTxt" accept=".txt,text/plain" hidden>
+      </div>
+    </div>
+    <div id="tab-fixed" hidden>
+      <textarea id="fixed" placeholder="Câu lệnh chung áp cho mọi dòng (ghép trước prompt riêng). Ví dụ: Video review sản phẩm, người mẫu cầm sản phẩm giới thiệu, ánh sáng studio, chuyển động máy quay mượt"></textarea>
+      <p class="muted">Nếu một dòng không có prompt riêng thì chỉ dùng prompt cố định. Dòng có prompt riêng sẽ dùng: <i>prompt cố định + prompt riêng</i>.</p>
+    </div>
+    <div class="drop" id="drop">📦 Kéo thả nhiều ảnh sản phẩm vào đây (mỗi ảnh = 1 luồng) hoặc <button id="btnPickImgs">chọn ảnh</button>
+      <input type="file" id="fileImgs" accept="image/*" multiple hidden>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <div class="row">
+      <button class="primary" id="btnRun">🚀 Chạy hàng loạt</button>
+      <button id="btnStop">⏹ Dừng xếp hàng</button>
+      <button id="btnDownload">⬇ Tải video đã chọn</button>
+      <button id="btnRetry">↻ Chạy lại dòng lỗi</button>
+      <button class="danger" id="btnClearDone">🧹 Xoá dòng đã xong</button>
+      <button class="danger" id="btnClearAll">🗑 Xoá hết</button>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th><input type="checkbox" id="chkAll" checked></th>
+          <th>#</th><th>Ảnh SP</th><th style="width:40%">Prompt</th>
+          <th>Tỉ lệ / Giây</th><th>Trạng thái</th><th>Kết quả</th><th></th>
+        </tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+      <p class="muted" id="empty">Chưa có luồng nào. Nhập prompt hoặc thả ảnh sản phẩm ở trên.</p>
+    </div>
+  </div>
+</section>
+
+<aside>
+  <div class="card">
+    <h2>⚙️ Thông số</h2>
+    <label>API key (MUSE2API_KEY trong file .env)</label>
+    <input id="apiKey" type="password" placeholder="m2a_..." autocomplete="off">
+    <label>Tỉ lệ khung mặc định</label>
+    <select id="ar"><option value="9:16">9:16 (Dọc TikTok/Reels/Shorts)</option><option value="16:9">16:9 (Ngang YouTube)</option></select>
+    <label>Thời lượng mặc định</label>
+    <select id="dur"><option>5</option><option selected>6</option><option>8</option><option>10</option></select>
+    <p class="muted">Muse quyết định độ dài thực tế; giá trị này chỉ là yêu cầu.</p>
+    <label>Số luồng gửi song song</label>
+    <input id="conc" type="number" min="1" max="16" value="2">
+    <p class="muted">Server còn giới hạn bởi <code>MUSE2API_CONCURRENCY</code> và số tài khoản sống; vượt quá thì task chờ trong hàng đợi server.</p>
+    <label>Ảnh nhân vật (tuỳ chọn, dùng chung mọi luồng)</label>
+    <div class="row">
+      <img id="charImg" class="thumb" hidden alt="">
+      <button id="btnChar">👤 Chọn ảnh</button>
+      <button id="btnCharClear" hidden>✕</button>
+      <input type="file" id="fileChar" accept="image/*" hidden>
+    </div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h2>📜 Nhật ký</h2>
+    <div id="log"></div>
+  </div>
+</aside>
+</main>
+
+<dialog id="dlg"><video id="dlgVideo" controls autoplay></video><div class="row" style="margin-top:8px"><button onclick="dlg.close()">Đóng</button></div></dialog>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const LS = "m2a_batch_v1";
+let rows = [];          // {id, prompt, image(dataURL|null), ar, dur, checked, status, progress, taskId, url, filename, error}
+let charImage = null;
+let running = false;
+let seq = 1;
+
+function safeGet(k){ try{ return localStorage.getItem(k); }catch(_){ return null; } }
+function safeSet(k,v){ try{ localStorage.setItem(k,v); }catch(_){ /* quota/private */ } }
+
+function save(){
+  // Không lưu ảnh vào localStorage (dễ vượt dung lượng); chỉ lưu prompt và trạng thái task.
+  const slim = rows.map(r => ({...r, image: null, hadImage: r.hadImage || !!r.image}));
+  safeSet(LS, JSON.stringify({rows: slim, seq, fixed: $("#fixed").value,
+    ar: $("#ar").value, dur: $("#dur").value, conc: $("#conc").value}));
+  safeSet(LS + "_key", $("#apiKey").value);
+}
+function load(){
+  try{
+    const d = JSON.parse(safeGet(LS) || "{}");
+    rows = (d.rows || []).map(r => (r.status === "sending" ? {...r, status: "idle"} : r));
+    seq = d.seq || rows.length + 1;
+    if (d.fixed) $("#fixed").value = d.fixed;
+    if (d.ar) $("#ar").value = d.ar;
+    if (d.dur) $("#dur").value = d.dur;
+    if (d.conc) $("#conc").value = d.conc;
+  }catch(_){ rows = []; }
+  $("#apiKey").value = safeGet(LS + "_key") || "";
+}
+
+function log(msg){
+  const t = new Date().toLocaleTimeString("vi-VN");
+  const el = $("#log"); el.textContent = `[${t}] ${msg}\n` + el.textContent.slice(0, 8000);
+}
+function key(){ return $("#apiKey").value.trim(); }
+async function api(path, opts = {}){
+  const res = await fetch(path, {...opts, headers: {"Content-Type": "application/json",
+    "Authorization": "Bearer " + key(), ...(opts.headers || {})}});
+  let body = null; try{ body = await res.json(); }catch(_){}
+  if (!res.ok){
+    const m = body && (body.detail || body.error?.message || body.error) || res.statusText;
+    throw new Error(`HTTP ${res.status}: ${typeof m === "string" ? m : JSON.stringify(m)}`);
+  }
+  return body;
+}
+
+function newRow(prompt = "", image = null){
+  return {id: seq++, prompt, image, ar: $("#ar").value, dur: Number($("#dur").value),
+    checked: true, status: "idle", progress: 0, taskId: null, url: null, filename: null, error: ""};
+}
+function fileToDataURL(f){
+  return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
+}
+function linesOf(){ return $("#lines").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean); }
+
+const STATUS = {idle:"⏸ Chờ chạy", queued:"⏳ Trong hàng", sending:"📤 Đang gửi", running:"🎞 Đang tạo",
+  completed:"✅ Hoàn tất", failed:"❌ Lỗi"};
+
+/* Chỉ vẽ lại dòng thay đổi (giữ nguyên khung video, ô đang gõ) — tránh giật trang khi tự làm mới */
+const rowEl = new WeakMap(), rowHtmlCache = new WeakMap();
+function render(){
+  const tb = $("#tbody");
+  $("#empty").hidden = rows.length > 0;
+  const keep = new Set();
+  let prev = null;
+  rows.forEach((r, i) => {
+    let tr = rowEl.get(r);
+    if (!tr){
+      tr = document.createElement("tr");
+      tr.addEventListener("change", (e) => onRowEvent(e, r, tr));
+      tr.addEventListener("click", (e) => onRowEvent(e, r, tr));
+      tr.addEventListener("input", (e) => { if (e.target.dataset.act === "prompt"){ r.prompt = e.target.value; save(); } });
+      rowEl.set(r, tr);
+    }
+    keep.add(tr);
+    const imgCell = r.image ? `<img class="thumb" src="${r.image}" alt="">`
+      : `<div class="noimg" data-act="img">${r.hadImage ? "Ảnh mất sau<br>tải lại" : "+ Ảnh"}</div>`;
+    const cls = r.status === "completed" ? "ok" : r.status === "failed" ? "err" : (r.status === "running" || r.status === "sending" || r.status === "queued") ? "run" : "";
+    const busy = ["sending","running","queued"].includes(r.status);
+    const html = `
+      <td><input type="checkbox" data-act="chk" ${r.checked ? "checked" : ""}></td>
+      <td>${i + 1}</td>
+      <td>${imgCell}<input type="file" accept="image/*" hidden data-act="imgfile"></td>
+      <td><textarea data-act="prompt" ${busy ? "disabled" : ""}></textarea></td>
+      <td><select data-act="ar" ${busy ? "disabled" : ""}><option value="9:16">9:16</option><option value="16:9">16:9</option></select>
+          <select data-act="dur" style="margin-top:4px" ${busy ? "disabled" : ""}><option>5</option><option>6</option><option>8</option><option>10</option></select></td>
+      <td><div class="st ${cls}">${STATUS[r.status] || r.status}${busy ? " " + (r.progress || 0) + "%" : ""}</div>
+          ${busy ? `<div class="bar"><i style="width:${r.progress || 0}%"></i></div>` : ""}
+          ${r.error ? `<div class="muted" style="color:var(--err);max-width:180px">${escapeHtml(r.error).slice(0, 220)}</div>` : ""}</td>
+      <td>${r.url ? `<video class="res" style="aspect-ratio:${r.ar === "16:9" ? "16/9" : "9/16"}" src="${r.url}" muted preload="metadata" data-act="play"></video>` : ""}</td>
+      <td><div class="row" style="flex-direction:column;align-items:stretch">
+          <button data-act="run" ${busy ? "disabled" : ""} title="Chạy dòng này">▶</button>
+          <button data-act="del" class="danger" title="Xoá dòng">✕</button></div></td>`;
+    if (rowHtmlCache.get(r) !== html){
+      const oldVid = tr.querySelector("video.res");
+      tr.innerHTML = html;
+      const nv = tr.querySelector("video.res");
+      if (oldVid && nv && oldVid.getAttribute("src") === nv.getAttribute("src")) nv.replaceWith(oldVid);
+      tr.querySelector('[data-act="prompt"]').value = r.prompt;
+      tr.querySelector('[data-act="ar"]').value = r.ar;
+      tr.querySelector('[data-act="dur"]').value = String(r.dur);
+      rowHtmlCache.set(r, html);
+    }
+    const want = prev ? prev.nextSibling : tb.firstChild;
+    if (want !== tr) tb.insertBefore(tr, want);
+    prev = tr;
+  });
+  [...tb.children].forEach(tr => { if (!keep.has(tr)) tr.remove(); });
+  const c = (s) => rows.filter(r => r.status === s).length;
+  $("#stats").innerHTML = `Tổng <b>${rows.length}</b> · Đang chạy <b>${c("running") + c("sending")}</b> · Chờ <b>${c("queued")}</b> · Xong <b>${c("completed")}</b> · Lỗi <b>${c("failed")}</b>`;
+  $("#chkAll").checked = rows.length > 0 && rows.every(r => r.checked);
+}
+const ERR_VI = [
+  [/没有可用的生成账号|账号池/, "Không có tài khoản Muse khả dụng – thêm/kiểm tra tài khoản ở Trang quản trị"],
+  [/缺少 Authorization|API key 无效/, "Sai hoặc thiếu API key"],
+  [/超时|timeout/i, "Quá thời gian chờ Muse tạo video"],
+  [/拒绝|refus/i, "Muse từ chối prompt này (thử viết lại nhẹ nhàng hơn)"],
+  [/额度|quota|limit/i, "Tài khoản hết lượt tạo – thêm tài khoản hoặc chờ hồi lượt"],
+  [/排队/, "Chờ hàng đợi server quá lâu"],
+  [/task 不存在/, "Server không còn task này"],
+];
+function viErr(s){
+  s = String(s || "");
+  for (const [re, vi] of ERR_VI) if (re.test(s)) return `${vi} (${s.slice(0, 80)})`;
+  return s;
+}
+function escapeHtml(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+async function onRowEvent(e, r, tr){
+  const act = e.target.dataset.act; if (!act) return;
+  if (e.type === "change"){
+    if (act === "chk") r.checked = e.target.checked;
+    if (act === "ar") r.ar = e.target.value;
+    if (act === "dur") r.dur = Number(e.target.value);
+    if (act === "imgfile" && e.target.files[0]){ r.image = await fileToDataURL(e.target.files[0]); r.hadImage = true; render(); }
+    save(); return;
+  }
+  if (act === "img") tr.querySelector('[data-act="imgfile"]').click();
+  if (act === "del"){ rows = rows.filter(x => x !== r); save(); render(); }
+  if (act === "run"){ r.status = "queued"; r.error = ""; save(); render(); pump(true); }
+  if (act === "play"){ $("#dlgVideo").src = r.url; $("#dlg").showModal(); }
+}
+
+function finalPrompt(r){
+  const fixed = $("#fixed").value.trim();
+  return [fixed, r.prompt.trim()].filter(Boolean).join("\n");
+}
+
+// ---------------- Hàng đợi phía trình duyệt ----------------
+function activeCount(){ return rows.filter(r => r.status === "sending" || r.status === "running").length; }
+function pump(force = false){
+  if (!running && !force) return;
+  const limit = Math.max(1, Math.min(16, Number($("#conc").value) || 1));
+  while (activeCount() < limit){
+    const next = rows.find(r => r.status === "queued");
+    if (!next) break;
+    submit(next);
+  }
+  if (running && !rows.some(r => ["queued","sending","running"].includes(r.status))){
+    running = false; log("Đã chạy xong toàn bộ hàng đợi.");
+  }
+}
+async function submit(r){
+  const prompt = finalPrompt(r);
+  if (!prompt){ r.status = "failed"; r.error = "Prompt trống"; save(); render(); return; }
+  r.status = "sending"; r.progress = 5; r.error = ""; r.url = null; render();
+  const images = [r.image, charImage].filter(Boolean);
+  const body = {prompt, model: "muse-video", aspect_ratio: r.ar, duration: r.dur};
+  if (images.length) body.images = images;
+  try{
+    const t = await api("/v1/videos", {method: "POST", body: JSON.stringify(body)});
+    r.taskId = t.task_id || t.id; r.status = "running"; r.progress = t.progress || 10;
+    log(`Dòng #${rows.indexOf(r) + 1}: đã tạo task ${r.taskId}`);
+  }catch(err){
+    r.status = "failed"; r.error = viErr(err.message); log(`Dòng #${rows.indexOf(r) + 1}: lỗi gửi – ${err.message}`);
+  }
+  save(); render(); pump();
+}
+async function pollAll(){
+  const list = rows.filter(r => r.status === "running" && r.taskId);
+  for (const r of list){
+    try{
+      const t = await api("/v1/videos/" + encodeURIComponent(r.taskId));
+      r.progress = t.progress || r.progress;
+      if (t.status === "completed"){
+        r.status = "completed"; r.progress = 100;
+        r.url = t.url || t.video?.url || t.result?.url; r.filename = t.result?.filename || null;
+        log(`Dòng #${rows.indexOf(r) + 1}: ✅ xong`);
+      } else if (t.status === "failed"){
+        r.status = "failed"; r.error = viErr(t.error || "Thất bại"); log(`Dòng #${rows.indexOf(r) + 1}: ❌ ${r.error}`);
+      }
+    }catch(err){
+      if (/HTTP 404/.test(err.message)){ r.status = "failed"; r.error = "Server không còn task này (đã khởi động lại?)"; }
+      else if (/HTTP 401/.test(err.message)){ log("Sai API key – kiểm tra ô API key."); break; }
+    }
+  }
+  if (list.length){ save(); render(); }
+  pump();
+}
+setInterval(pollAll, 5000);
+
+async function refreshAccounts(){
+  if (!key()){ $("#accInfo").textContent = "⚠ Nhập API key ở cột phải"; return; }
+  try{
+    const d = await api("/admin/accounts");
+    const s = d.stats || {};
+    const total = s.total ?? (d.accounts || []).length;
+    $("#accInfo").textContent = total
+      ? `Tài khoản Muse: ${total} · đang bật ${s.enabled ?? "?"} · đã kiểm tra OK ${s.healthy ?? "?"}`
+      : "⚠ Chưa có tài khoản Muse – thêm ở Trang quản trị";
+  }catch(err){ $("#accInfo").textContent = "⚠ " + err.message; }
+}
+
+// ---------------- Nút bấm ----------------
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+  $("#tab-lines").hidden = b.dataset.tab !== "lines"; $("#tab-fixed").hidden = b.dataset.tab !== "fixed";
+});
+$("#btnAddLines").onclick = () => { const L = linesOf(); L.forEach(p => rows.push(newRow(p))); log(`Thêm ${L.length} luồng.`); save(); render(); };
+$("#btnReplaceLines").onclick = () => {
+  const L = linesOf(); if (!L.length) return;
+  rows = rows.filter(r => ["running","sending","completed"].includes(r.status));
+  L.forEach(p => rows.push(newRow(p))); log(`Thay bảng: ${L.length} luồng mới (giữ dòng đang chạy/đã xong).`); save(); render();
+};
+$("#btnAssignLines").onclick = () => {
+  const L = linesOf(); const targets = rows.filter(r => r.status === "idle" || r.status === "failed");
+  targets.forEach((r, i) => { if (L[i] !== undefined) r.prompt = L[i]; });
+  log(`Gán ${Math.min(L.length, targets.length)} dòng prompt vào luồng chờ.`); save(); render();
+};
+$("#btnTxt").onclick = () => $("#fileTxt").click();
+$("#fileTxt").onchange = async (e) => { const f = e.target.files[0]; if (f){ $("#lines").value = await f.text(); } e.target.value = ""; };
+
+async function addImages(files){
+  const imgs = [...files].filter(f => f.type.startsWith("image/"));
+  for (const f of imgs) rows.push({...newRow(""), image: await fileToDataURL(f), hadImage: true});
+  if (imgs.length) log(`Thêm ${imgs.length} luồng từ ảnh sản phẩm.`);
+  save(); render();
+}
+$("#btnPickImgs").onclick = (e) => { e.preventDefault(); $("#fileImgs").click(); };
+$("#fileImgs").onchange = (e) => { addImages(e.target.files); e.target.value = ""; };
+const drop = $("#drop");
+["dragenter","dragover"].forEach(ev => document.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave","drop"].forEach(ev => document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === "drop" || e.target === drop) drop.classList.remove("over"); }));
+document.addEventListener("drop", (e) => { if (e.dataTransfer?.files?.length) addImages(e.dataTransfer.files); });
+
+$("#btnChar").onclick = () => $("#fileChar").click();
+$("#fileChar").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  charImage = await fileToDataURL(f); $("#charImg").src = charImage; $("#charImg").hidden = false; $("#btnCharClear").hidden = false;
+  e.target.value = "";
+};
+$("#btnCharClear").onclick = () => { charImage = null; $("#charImg").hidden = true; $("#btnCharClear").hidden = true; };
+
+$("#chkAll").onchange = (e) => { rows.forEach(r => r.checked = e.target.checked); save(); render(); };
+$("#btnRun").onclick = () => {
+  if (!key()){ alert("Nhập API key trước (MUSE2API_KEY trong file .env)."); return; }
+  let n = 0;
+  rows.forEach(r => { if (r.checked && (r.status === "idle" || r.status === "failed")){ r.status = "queued"; r.error = ""; n++; } });
+  if (!n){ log("Không có dòng nào được chọn ở trạng thái chờ/lỗi."); return; }
+  running = true; log(`Bắt đầu chạy ${n} luồng, song song tối đa ${$("#conc").value}.`); save(); render(); pump();
+};
+$("#btnStop").onclick = () => {
+  running = false; let n = 0;
+  rows.forEach(r => { if (r.status === "queued"){ r.status = "idle"; n++; } });
+  log(`Dừng: bỏ ${n} dòng khỏi hàng chờ. Task đã gửi lên server vẫn tiếp tục.`); save(); render();
+};
+$("#btnRetry").onclick = () => { rows.forEach(r => { if (r.status === "failed"){ r.status = "queued"; r.error = ""; } }); running = true; save(); render(); pump(); };
+$("#btnClearDone").onclick = () => { rows = rows.filter(r => r.status !== "completed"); save(); render(); };
+$("#btnClearAll").onclick = () => {
+  if (rows.some(r => ["running","sending"].includes(r.status)) && !confirm("Còn dòng đang chạy. Xoá hết khỏi bảng? (task trên server vẫn chạy)")) return;
+  if (!confirm("Xoá toàn bộ bảng?")) return;
+  rows = []; save(); render();
+};
+$("#btnDownload").onclick = async () => {
+  const list = rows.filter(r => r.checked && r.status === "completed" && r.url);
+  if (!list.length){ log("Chưa có video hoàn tất nào được chọn."); return; }
+  log(`Đang tải ${list.length} video...`);
+  for (const r of list){
+    const i = rows.indexOf(r) + 1;
+    const a = document.createElement("a");
+    a.href = r.url; a.download = `video_${String(i).padStart(3, "0")}_${r.filename || (r.taskId + ".mp4")}`;
+    document.body.appendChild(a); a.click(); a.remove();
+    await new Promise(ok => setTimeout(ok, 600));
+  }
+};
+["ar","dur","conc","fixed"].forEach(id => $("#" + id).addEventListener("change", save));
+$("#apiKey").addEventListener("change", () => { save(); refreshAccounts(); });
+
+load(); render(); refreshAccounts(); setInterval(refreshAccounts, 60000);
+if (rows.some(r => r.status === "queued")) running = true;
+pump();
+</script>
+</body>
+</html>
