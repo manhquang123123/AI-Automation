@@ -32,7 +32,7 @@
   .pill.run { background: #42b72a; }
   .pill.stop { background: #e4e6eb; color: #333; }
   .pill.warn { background: #f5c33b; color: #333; }
-  #sync-banner { display: none; background: #fff3cd; color: #664d03;
+  #sync-banner, #ai-banner { display: none; background: #fff3cd; color: #664d03;
     padding: 8px 16px; font-size: 13px; border-bottom: 1px solid #ffecb5; }
   button { cursor: pointer; border: 1px solid #ccd0d5; background: #fff;
            padding: 6px 12px; border-radius: 6px; font-size: 13px; }
@@ -543,7 +543,7 @@
   [data-theme="dark"] .collage-slot.has-image { border-color: #1877f2; }
   [data-theme="dark"] .collage-edit-chip { background: #1c3a5c; border-color: #2f5c8a; }
   [data-theme="dark"] .collage-edit-chip button { color: #ff7a7a; }
-  [data-theme="dark"] #sync-banner { background: #4a3a10; color: #f5d67a; border-bottom-color: #6b5718; }
+  [data-theme="dark"] #sync-banner, [data-theme="dark"] #ai-banner { background: #4a3a10; color: #f5d67a; border-bottom-color: #6b5718; }
   [data-theme="dark"] .pill.stop { background: #3a3b3c; color: #e4e6eb; }
   /* Khối thêm bài: Đăng chung + 4 mục xổ (mở mục này thì đóng mục kia) */
   .co-all { border: 1px dashed #3b82f6; border-radius: 10px; padding: 10px 14px; background: rgba(59,130,246,.08); }
@@ -594,6 +594,7 @@
   </div>
 </header>
 <div id="sync-banner"></div>
+<div id="ai-banner"></div>
 <div id="app">
 <aside id="sidebar">
   <nav id="rail" aria-label="Chức năng"></nav>
@@ -1007,6 +1008,11 @@ async function loadWorker() {
           : `Đang chờ ảnh ghép: #${w.waiting.id} ${w.waiting.video_id}`)
         : "");
     workerCache = w;
+    const aiDown = w.running && w.ai_down;
+    $("ai-banner").style.display = aiDown ? "block" : "none";
+    if (aiDown) $("ai-banner").textContent = `${w.ai_down.msg} từ ${new Date(w.ai_down.since * 1000).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}. ` +
+      `Các bài cần AI đang tạm dừng, máy chủ chạy lại thì tool tự làm tiếp. ` +
+      `Muốn chạy ngay thì đổi nơi viết bài trong Cài đặt.`;
     $("worker-current").title = $("worker-current").textContent;   // rê chuột xem đủ
     renderNowCard();
     baseNow = d.us_now; baseTz = d.us_now.tz || baseTz;
@@ -1225,13 +1231,15 @@ let dashErrItems = [];
 // Facebook, WordPress, transcript...).
 function errKind(msg) {
   const m = (msg || "").toLowerCase();
-  if (/thông báo lỗi|out of tokens|quota|api key|dàn ý|viết phần|viết bài báo|không hợp lệ/.test(m)) return "AI / Token";
+  if (/máy chủ ai|thông báo lỗi|out of tokens|quota|api key|dàn ý|viết phần|viết bài báo|không hợp lệ/.test(m)) return "AI / Token";
   if (m.includes("facebook") || m.includes("fb ")) return "Facebook";
   if (m.includes("wp") || m.includes("wordpress")) return "WordPress";
   if (m.includes("transcript") || m.includes("phụ đề")) return "Transcript";
   if (m.includes("ảnh") || m.includes("muse")) return "Ảnh";
   return "Khác";
 }
+// Lỗi cũ có thể kèm nguyên mã trang web: chỉ giữ phần chữ đứng trước.
+function errText(msg) { return (msg || "").replace(/[\s-]*<(?:!doctype|html)\b[\s\S]*/i, ""); }
 function errorPanelHtml(items) {
   if (!items.length) return "";
   const shown = items.slice(0, 50);
@@ -1244,7 +1252,7 @@ function errorPanelHtml(items) {
       <div><span class="err-kind">${errKind(it.error)}</span>
         <b>${esc(it.page_name)}</b> ·
         <a href="${esc(it.video_url)}" target="_blank" rel="noopener">${esc(it.video_title || it.video_id)}</a></div>
-      <div class="err-msg">${esc((it.error || "(không có chi tiết)").slice(0, 300))}</div>
+      <div class="err-msg">${esc((errText(it.error) || "(không có chi tiết)").slice(0, 300))}</div>
       <div class="err-act">
         <button class="small primary" onclick="retryDashError(${it.id})">Chạy lại</button>
         <button class="small" onclick="showView('sheet', ${it.page_id})">Mở Page</button>

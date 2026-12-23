@@ -1157,14 +1157,17 @@ def prune_old_items(days=7):
             conn.close()
 
 
-def next_pending():
-    """Bài pending có slot sớm nhất (slot_ts=0 = đăng ngay, ưu tiên trước)."""
+def next_pending(exclude=()):
+    """Bài pending có slot sớm nhất (slot_ts=0 = đăng ngay, ưu tiên trước).
+    exclude: id các bài bỏ qua."""
+    skip = ",".join(str(int(i)) for i in exclude)
     with _LOCK:
         conn = _connect()
         try:
             return _row_dict(conn.execute(
                 f"SELECT {_QUEUE_SELECT} FROM queue"
                 " WHERE status = 'pending' AND approval <> 'wait'"
+                + (f" AND id NOT IN ({skip})" if skip else "") +
                 # Bài vừa AI xào lại đang chờ người xem trước (tối đa 5
                 # phút) thì chưa làm, không chặn các bài khác.
                 " AND NOT (rewrite_done = 1 AND review_ok = 0"

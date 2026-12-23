@@ -96,9 +96,10 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 import uuid
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -559,11 +560,16 @@ def _fetch_transcript_ytdlp(video_id, proxy=None):
         return None, "yt-dlp không tìm thấy phụ đề nào"
 
 
+_PROBE = threading.local()   # .on = True: đang hỏi thăm máy chủ AI, không thử lại
+
+
 def _post_with_retry(url, headers, payload, timeout=300, max_retries=5):
     """POST với retry khi gặp lỗi mạng, 429 (hết quota) hoặc lỗi 5xx.
     Trả về response cuối cùng (kể cả khi vẫn lỗi).
     Hết quota NGÀY (429 có 'per day') thì không retry (đợi tới 0h
     giờ Thái Bình Dương mới reset) mà trả về ngay để khỏi mất thời gian."""
+    if getattr(_PROBE, "on", False):
+        timeout, max_retries = 60, 0
     resp = None
     for attempt in range(max_retries + 1):
         try:
@@ -930,11 +936,71 @@ def _call_ai_once(provider: str, prompt: str, json_mode: bool = True):
     return text, err, usage
 
 
+def ai_host(provider: str) -> str:
+    """Tên máy chủ AI để hiện trong thông báo lỗi (không kèm key)."""
+    url = {"sub2api": SUB2API_BASE_URL, "gemini": GEMINI_API_BASE, "openai": OPENAI_BASE_URL,
+           "deepseek": DEEPSEEK_BASE_URL, "anthropic": ANTHROPIC_BASE_URL,
+           "custom": CUSTOM_BASE_URL, "muse_spark": MUSE_SPARK_URL}.get(provider) or ""
+    url = url.strip()
+    return urlsplit(url if "://" in url else "//" + url).hostname or provider
+
+
+def ai_signature():
+    """Nơi viết bài đang chọn: đổi mô hình, key hay địa chỉ thì khác đi."""
+    return (AI_PROVIDER, SUB2API_API_KEY, SUB2API_BASE_URL, SUB2API_MODEL,
+            GEMINI_API_KEY, GEMINI_MODEL, OPENAI_API_KEY, OPENAI_MODEL,
+            DEEPSEEK_API_KEY, DEEPSEEK_MODEL, ANTHROPIC_API_KEY, ANTHROPIC_MODEL,
+            CUSTOM_API_KEY, CUSTOM_BASE_URL, CUSTOM_MODEL, MUSE_API_KEY, MUSE_SPARK_MODEL)
+
+
+# Chỉ khớp lỗi do các hàm gọi AI ở trên trả về: máy chủ hỏng (5xx) hoặc
+# không nối được. Sai key, hết tiền, hết quota (4xx) không tính.
+_AI_DOWN_RE = re.compile(r"^(?:HTTP (5\d\d) - |network error: )")
+_AI_DOWN_MSG_RE = re.compile(r"Máy chủ AI \S+ (?:đang lỗi \(HTTP 5\d\d\)|không kết nối được)")
+
+
+def ai_down_message(provider, err):
+    """Câu báo gọn nếu err là lỗi máy chủ AI hỏng, ngược lại None."""
+    m = _AI_DOWN_RE.match(err or "")
+    if not m:
+        return None
+    what = f"đang lỗi (HTTP {m[1]})" if m[1] else "không kết nối được"
+    return f"Máy chủ AI {ai_host(provider)} {what}"
+
+
+def find_ai_down(err):
+    """Lấy lại câu báo máy chủ AI hỏng nằm trong một lỗi dài, hoặc None."""
+    m = _AI_DOWN_MSG_RE.search(err or "")
+    return m[0] if m else None
+
+
+def probe_ai(provider):
+    """Hỏi thăm máy chủ AI bằng 1 câu ngắn. Trả về None nếu nó đã trả lời
+    (kể cả trả lời là sai key), hoặc câu báo nếu vẫn hỏng."""
+    _PROBE.on = True
+    try:
+        _text, err, _usage = _call_ai_raw(provider, "Reply with the single word OK.", False)
+    finally:
+        _PROBE.on = False
+    return ai_down_message(provider, err)
+
+
+def _strip_html(err):
+    """Bỏ mã trang web trong lỗi, chỉ giữ phần trước nó (vd 'HTTP 403')."""
+    return re.sub(r"[\s-]*<(?:!doctype|html)\b.*", "", err or "", flags=re.I | re.S)
+
+
 def call_ai(provider: str, prompt: str, json_mode: bool = True):
     """Gọi AI; lỗi thì chờ AI_RETRY_WAIT giây rồi tự thử lại ĐÚNG 1 lần,
     vẫn lỗi thì trả lỗi để bên gọi dừng bài và báo. Lỗi cấu hình (chưa
     điền key, provider sai) thì không thử lại vì chắc chắn lỗi lại."""
     text, err, usage = _call_ai_once(provider, prompt, json_mode)
+    # Máy chủ hỏng: _post_with_retry đã thử lại khoảng 5 phút rồi, không thử nữa.
+    down = ai_down_message(provider, err)
+    if down:
+        return None, down, usage
+    if err:
+        err = _strip_html(err)
     if err and not err.startswith(("chưa điền", "AI_PROVIDER")):
         print(f"  AI lỗi ({err[:120]}) — chờ {AI_RETRY_WAIT}s rồi thử lại 1 lần...")
         time.sleep(AI_RETRY_WAIT)
@@ -942,7 +1008,10 @@ def call_ai(provider: str, prompt: str, json_mode: bool = True):
         if not err2:
             print("  Thử lại thành công.")
             return text2, None, usage2
-        return None, f"{err2} (đã thử lại sau {AI_RETRY_WAIT}s vẫn lỗi)", usage2
+        down = ai_down_message(provider, err2)
+        if down:
+            return None, down, usage2
+        return None, f"{_strip_html(err2)} (đã thử lại sau {AI_RETRY_WAIT}s vẫn lỗi)", usage2
     return text, err, usage
 
 

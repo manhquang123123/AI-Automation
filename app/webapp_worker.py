@@ -682,6 +682,21 @@ def should_delete_item(err):
     return err.startswith("XÓA BÀI:") or err.startswith("LỖI transcript:")
 
 
+AI_PROBE_SECONDS = 180   # máy chủ AI hỏng: bao lâu hỏi thăm lại 1 lần
+AI_DOWN_MAX_BOUNCE = 2   # 1 bài được đưa về chờ vì máy chủ AI hỏng tối đa mấy lần
+
+
+def item_needs_ai(item):
+    """Bài còn phải gọi AI viết chữ không? Theo đúng thứ tự trong process_item."""
+    if item.get("manual") and item.get("ai_rewrite") and not item.get("rewrite_done"):
+        return True
+    if item.get("brief") and item.get("brief_done") != 2:
+        return True
+    if item.get("manual") or item.get("fb_only"):
+        return False
+    return not (item.get("ready") and (item.get("fb_caption") or "").strip())
+
+
 class Worker:
     def __init__(self):
         self._threads = []
@@ -692,6 +707,8 @@ class Worker:
         self._waited_key = None  # (item_id, reason) đã ghi log chờ
         self._wait_started = None  # timestamp bắt đầu lượt chờ hiện tại
         self._token_err_logged = {}  # page_db_id -> timestamp log lỗi token
+        self._ai_down = None  # {"msg","since","next","sig"} khi máy chủ AI hỏng
+        self._ai_bounce = {}  # item_id -> số lần đưa về chờ vì máy chủ AI hỏng
         self._last_prune = 0  # timestamp lần dọn bài xong cũ gần nhất
         self.sync = s3_sync.SyncManager() if s3_sync is not None else None
         if self.sync is not None:
@@ -713,10 +730,12 @@ class Worker:
         with self._lock:
             current = self._current
             waiting = self._waiting
+            down = self._ai_down
         sync = (self.sync.status() if self.sync is not None else
                 {"enabled": False, "role": "off", "configured": False})
         return {"running": self.running, "stopping": self.stopping,
                 "current": current, "waiting": waiting,
+                "ai_down": {"msg": down["msg"], "since": int(down["since"])} if down else None,
                 "import_error": _IMPORT_ERROR, "sync": sync}
 
     def _sync_on(self):
@@ -754,6 +773,7 @@ class Worker:
             self.sync.reload_config()
             self.sync.role_ready.clear()
         self._stop.clear()
+        self._ai_down, self._ai_bounce = None, {}
         self._threads = [
             threading.Thread(target=self._process_loop, daemon=True,
                              name="worker-process"),
@@ -835,6 +855,74 @@ class Worker:
         if not self._stop.is_set():
             WAKE.wait(seconds)
 
+    # ---------------- Máy chủ AI hỏng: tạm dừng các bài cần AI ----------------
+
+    def _pause_for_ai(self, item_id, msg, prefix):
+        """Đưa bài về chờ và tạm dừng các bài cần AI. Trả về False nếu bài này
+        đã bị nhiều lần dù máy chủ vẫn trả lời câu hỏi thăm: lỗi ở riêng bài,
+        phải đánh lỗi để không chặn cả hàng chờ."""
+        n = self._ai_bounce.get(item_id, 0)
+        if n >= AI_DOWN_MAX_BOUNCE:
+            self._ai_bounce.pop(item_id, None)
+            return False
+        self._ai_bounce[item_id] = n + 1
+        now = time.time()
+        with self._lock:
+            self._ai_down = {"msg": msg, "since": now, "next": now + AI_PROBE_SECONDS,
+                             "sig": ytw.ai_signature()}
+        db.update_item(item_id, status=db.STATUS_PENDING, error="")
+        db.add_log("warn", f"{prefix} {msg}. Đã đưa bài về chờ và tạm dừng các bài cần AI, "
+                           f"cứ {AI_PROBE_SECONDS // 60} phút kiểm tra lại, có AI là tự chạy tiếp.")
+        return True
+
+    def _ai_paused(self):
+        """True khi máy chủ AI vẫn hỏng. Đổi nơi viết bài trong Cài đặt thì
+        chạy lại ngay."""
+        down = self._ai_down
+        if down is None:
+            return False
+        if down["sig"] != ytw.ai_signature():
+            why = "Đã đổi nơi viết bài"
+        elif time.time() < down["next"]:
+            return True
+        else:
+            msg = ytw.probe_ai(ytw.AI_PROVIDER)
+            if msg:
+                with self._lock:
+                    self._ai_down = dict(down, msg=msg, next=time.time() + AI_PROBE_SECONDS)
+                self._move_overdue_while_paused()
+                return True
+            why = "Máy chủ AI đã chạy lại"
+        with self._lock:
+            self._ai_down = None
+        db.add_log("info", f"{why}, tiếp tục làm các bài đang chờ.")
+        return False
+
+    def _move_overdue_while_paused(self):
+        """Bài tới giờ đăng khi đang tạm dừng thì dời sang khung trống kế tiếp,
+        không để quá 2 tiếng rồi bị đánh lỗi."""
+        now_ts = int(time.time())
+        for it in db.list_queue(status=db.STATUS_PENDING):
+            if it.get("approval") == "wait" or not item_needs_ai(it):
+                continue
+            page = db.get_page(it["page_id"])
+            if page is None:
+                continue
+            _it, moved = self._move_overdue_if_needed(it, page, now_ts)
+            if moved is not None:
+                db.add_log("warn", f"{item_label(it)} tới giờ đăng mà máy chủ AI đang lỗi, "
+                                   f"dời sang mốc {moved[1]} {moved[0]}.")
+
+    @staticmethod
+    def _next_without_ai():
+        """Bài chờ sớm nhất không cần AI (vẫn làm được khi máy chủ AI hỏng)."""
+        skip = set()
+        while True:
+            item = db.next_pending(exclude=skip)
+            if item is None or not item_needs_ai(item):
+                return item
+            skip.add(item["id"])
+
     # ---------------- Vòng xử lý hàng đợi ----------------
 
     def _process_loop(self):
@@ -863,7 +951,7 @@ class Worker:
                 apply_settings()
                 self._maybe_prune()
                 WAKE.clear()        # trước khi đọc, để không lỡ bài duyệt sau đó
-                item = db.next_pending()
+                item = self._next_without_ai() if self._ai_paused() else db.next_pending()
                 if item is None:
                     self._clear_waiting()
                     self._idle(30)
@@ -1126,8 +1214,10 @@ class Worker:
         db.update_item(item_id, brief_done=2, status=db.STATUS_PENDING, error="")
         db.add_log("info", f"{prefix} AI viết xong, tự duyệt theo cài đặt của Page.")
 
-    @staticmethod
-    def _fail(item_id, error, prefix):
+    def _fail(self, item_id, error, prefix):
+        down = ytw.find_ai_down(error)
+        if down and self._pause_for_ai(item_id, down, prefix):
+            return
         db.update_item(item_id, status=db.STATUS_ERROR, error=error)
         db.add_log("error", f"{prefix} {error}")
 
