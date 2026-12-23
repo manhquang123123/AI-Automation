@@ -257,3 +257,11 @@ td .mu-log { max-width: 420px; }
 .md-row .muted { display: block; font-size: 12px; margin-top: 2px; }
 .md-row.on { outline: 2px solid var(--blue, #1877f2); outline-offset: -2px; }
 .md-price { flex: none; text-align: right; max-width: 40%; }
+
+/* Ô chọn ngôn ngữ có tìm kiếm */
+.lang-box { position: relative; }
+.lang-box input { width: 100%; }
+.lang-list { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); max-height: 260px; overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+.lang-list > div { padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+.lang-list > div:hover, .lang-list > div[aria-selected="true"] { background: rgba(127, 127, 127, .22); }

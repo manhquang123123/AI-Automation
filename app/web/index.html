@@ -905,6 +905,70 @@ function tzOptions(current) {
   if (current && current !== mine && !US_ZONES[current]) html += `<option value="${esc(current)}">${esc(name(current))}</option>`;
   return html;
 }
+// Hiện và lưu tên tiếng Anh (ghép thẳng vào prompt); tên tiếng Việt chỉ để tìm.
+const LANGS = { English: "Tiếng Anh", Vietnamese: "Tiếng Việt", French: "Tiếng Pháp", German: "Tiếng Đức",
+  Spanish: "Tiếng Tây Ban Nha", "Portuguese (Brazil)": "Tiếng Bồ Đào Nha (Brazil)", "Portuguese (Portugal)": "Tiếng Bồ Đào Nha (Bồ Đào Nha)",
+  Italian: "Tiếng Ý", Dutch: "Tiếng Hà Lan", Polish: "Tiếng Ba Lan", Romanian: "Tiếng Romania", Czech: "Tiếng Séc",
+  Hungarian: "Tiếng Hungary", Greek: "Tiếng Hy Lạp", Swedish: "Tiếng Thuỵ Điển", Russian: "Tiếng Nga", Ukrainian: "Tiếng Ukraina",
+  Turkish: "Tiếng Thổ Nhĩ Kỳ", Arabic: "Tiếng Ả Rập", Hindi: "Tiếng Hindi", Japanese: "Tiếng Nhật", Korean: "Tiếng Hàn",
+  "Chinese (Simplified)": "Tiếng Trung giản thể", "Chinese (Traditional)": "Tiếng Trung phồn thể", Thai: "Tiếng Thái",
+  Indonesian: "Tiếng Indonesia", Malay: "Tiếng Mã Lai", Filipino: "Tiếng Philippines" };
+const langFold = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().trim();
+const langName = v => Object.keys(LANGS).find(k => [k, LANGS[k]].some(t => langFold(t) === langFold(v || "English"))) || v;
+let langRows = [], langAt = 0;
+function langFind(q) {
+  const words = langFold(q).split(/\s+/).filter(Boolean);
+  return Object.keys(LANGS).filter(k => words.every(w => langFold(LANGS[k] + " " + k).includes(w)));
+}
+// all = vừa bấm vào ô: hiện đủ danh sách, bôi đen chữ để gõ là thay luôn
+function langOpen(all) {
+  const box = $("lang-list"), input = $("cfg-language-q"), q = input.value.trim();
+  if (all && !box.hidden) return;
+  if (all) input.select();
+  const found = all ? Object.keys(LANGS) : langFind(q);
+  langRows = found.map(k => [k, k]);
+  if (!all && q && !found.some(k => [k, LANGS[k]].some(t => langFold(t) === langFold(q)))) langRows.push([q, `Dùng "${q}"`]);
+  langAt = all ? Math.max(0, found.indexOf($("cfg-language").value)) : 0;
+  box.hidden = false; input.setAttribute("aria-expanded", "true");
+  langDraw();
+}
+function langDraw() {
+  const box = $("lang-list");
+  box.innerHTML = langRows.map(([, name], i) =>
+    `<div role="option" id="lang-${i}" aria-selected="${i === langAt}" onclick="langPick(${i})">${esc(name)}</div>`).join("");
+  $("cfg-language-q").setAttribute("aria-activedescendant", langRows.length ? `lang-${langAt}` : "");
+  const on = box.children[langAt];
+  if (on) box.scrollTop = on.offsetTop - box.clientHeight / 2;
+}
+function langClose() {
+  $("lang-list").hidden = true;
+  $("cfg-language-q").setAttribute("aria-expanded", "false");
+  $("cfg-language-q").value = langName($("cfg-language").value);
+}
+function langPick(i) {
+  if (langRows[i]) $("cfg-language").value = langRows[i][0];
+  langClose();
+}
+function langKey(e) {
+  const open = !$("lang-list").hidden;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (!open) return langOpen(true);
+    langAt = Math.max(0, Math.min(langRows.length - 1, langAt + (e.key === "ArrowDown" ? 1 : -1)));
+    langDraw();
+  } else if (e.key === "Enter" && open) { e.preventDefault(); langPick(langAt); }
+  else if (e.key === "Escape" && open) { e.stopPropagation(); langClose(); }
+}
+// Gõ xong bấm thẳng ra ngoài: ra đúng 1 kết quả thì lấy; không có trong danh
+// sách thì dùng chữ đã gõ; còn nhiều kết quả thì giữ ngôn ngữ cũ.
+function langDone() {
+  if (!$("cfg-language-q") || $("lang-list").hidden) return;
+  const q = $("cfg-language-q").value.trim(), found = langFind(q);
+  const same = Object.keys(LANGS).find(k => [k, LANGS[k]].some(t => langFold(t) === langFold(q)));
+  const pick = !q ? "" : same || (found.length === 1 ? found[0] : found.length ? "" : q);
+  if (pick) $("cfg-language").value = pick;
+  langClose();
+}
 function initFmt() {
   timeFmt = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit",
     hour12: false, timeZone: usTz });
@@ -1772,7 +1836,11 @@ async function loadSheet() {
       <div class="field"><label>Sổ tay của Page: AI đọc khi viết bài và lên kế hoạch</label>
         <textarea id="cfg-content_focus" rows="5" maxlength="4000" placeholder="${esc(KH_HINT)}">${esc(p.content_focus || "")}</textarea></div>
       <div class="field"><label title="Bài viết, story, tin, caption, bình luận và lời nói trong video đều theo ngôn ngữ này">Ngôn ngữ bài viết</label>
-        <input type="text" id="cfg-language" value="${esc(p.language || "")}" placeholder="vd: tiếng Pháp"></div>
+        <div class="lang-box"><input type="text" id="cfg-language-q" role="combobox" aria-label="Ngôn ngữ bài viết" aria-expanded="false" aria-controls="lang-list"
+          autocomplete="off" maxlength="40" placeholder="Gõ để tìm ngôn ngữ" value="${esc(langName(p.language))}" onfocus="langOpen(true)" onclick="langOpen(true)"
+          oninput="langOpen()" onkeydown="langKey(event)" onblur="langDone()">
+        <input type="hidden" id="cfg-language" value="${esc(langName(p.language))}">
+        <div class="lang-list" id="lang-list" role="listbox" hidden onmousedown="event.preventDefault()"></div></div></div>
       <div class="field"><label>Duyệt bài</label>
         <label style="margin-top:6px"><input type="checkbox" id="cfg-auto_approve" ${p.auto_approve ? "checked" : ""}> Tự đăng, không cần duyệt</label>
         <label style="margin-top:10px">Múi giờ của Page</label><select id="cfg-tz">${pageTzOptions(p.tz)}</select></div>
