@@ -294,6 +294,22 @@ def _spawn(folder, port):
     return None
 
 
+def _usable_port(folder, port):
+    """Cổng sẽ bật muse2api: cổng đang đặt, bị Windows giữ thì đổi cổng khác."""
+    mod = _layout(folder)
+    if not hasattr(mod, "choose_port"):     # bản muse2api khác, cũ hơn
+        return port
+    try:
+        new = mod.choose_port(folder)
+    except OSError as e:
+        print(f"  Không lưu được cổng mới cho muse2api: {e}")
+        return port
+    if new != port:
+        print(f"  Cổng {port} bị Windows giữ, muse2api chuyển sang cổng {new}. "
+              "Đang dùng tiện ích lấy cookie thì chạy lại Tao_Tien_Ich.bat.")
+    return new
+
+
 def ensure_running(wait=START_WAIT):
     """Bật muse2api nếu chưa chạy, chờ tối đa `wait` giây. Trả về lỗi
     (str) hoặc None nếu đã chạy (wait=0: chỉ bật rồi trả về ngay)."""
@@ -308,6 +324,8 @@ def ensure_running(wait=START_WAIT):
         died = _proc is not None and _proc.poll() is not None
         if died or time.time() - _last_spawn >= RESPAWN_GAP:
             print("  Đang bật muse2api (chạy ẩn)...")
+            if _proc is None or died:
+                port = _usable_port(folder, port)
             err = _spawn(folder, port)
             if err:
                 return err

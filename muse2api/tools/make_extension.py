@@ -13,11 +13,13 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "extension")
+sys.path.insert(0, ROOT)
+import layout  # noqa: E402
 
 
 def read_env(key: str) -> str:
     try:
-        with open(os.path.join(ROOT, ".env"), encoding="utf-8") as f:
+        with open(layout.env_path(ROOT), encoding="utf-8-sig") as f:
             for line in f:
                 line = line.strip()
                 if line.startswith(key + "="):
@@ -38,7 +40,7 @@ def main() -> int:
     if not key.startswith("m2a_"):
         print("[!] Không tìm thấy MUSE2API_KEY trong .env — hãy chạy tool một lần trước.")
         return 1
-    port = read_env("MUSE2API_PORT") or "18610"
+    port = layout._env_port(ROOT)
     base = f"http://127.0.0.1:{port}"
 
     os.makedirs(dst, exist_ok=True)

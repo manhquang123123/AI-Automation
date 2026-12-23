@@ -2586,6 +2586,11 @@ def extension_zip():
             for name in sorted(names):
                 p = os.path.join(root, name)
                 relative_path = os.path.relpath(p, src).replace(os.sep, "/")
+                if relative_path == "config.js":    # cổng có thể đã đổi
+                    base = json.dumps(f"http://127.0.0.1:{CFG.port}")
+                    z.writestr(f"muse2api-extension/{relative_path}",
+                               f"window.M2A_DEFAULTS = {{ base: {base}, key: '' }};\n")
+                    continue
                 z.write(p, f"muse2api-extension/{relative_path}")
     buf.seek(0)
     return Response(

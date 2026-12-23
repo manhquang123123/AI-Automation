@@ -111,6 +111,56 @@ def _listening(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+# Windows (Hyper-V, WSL, Docker) hay giữ sẵn từng dải 100 cổng, mỗi lần khởi
+# động một khác. Các cổng này cách xa nhau để không bị giữ cùng lúc.
+SPARE_PORTS = (28640, 8640, 38640, 5640)
+
+
+def port_blocked(port):
+    """Hệ điều hành cấm mở cổng này (WinError 10013)? Cổng đang có chương
+    trình khác dùng thì không tính."""
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError as e:
+            # Windows báo 10013 bằng OSError thường, không phải PermissionError
+            return e.errno in (errno.EACCES, 10013)
+    return False
+
+
+def _save_port(base, port):
+    path = env_path(base)
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    line = f"MUSE2API_PORT={port}"
+    for i, old in enumerate(lines):
+        if old.partition("=")[0].strip() == "MUSE2API_PORT":
+            lines[i] = line
+            break
+    else:
+        lines.append(line)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(path + ".tmp", path)
+
+
+def choose_port(base):
+    """Cổng để bật muse2api. Cổng đang đặt bị hệ điều hành cấm thì đổi sang
+    cổng dự phòng và ghi vào .env, để mọi nơi cùng đọc ra cổng mới."""
+    port = _env_port(base)
+    if not port_blocked(port):
+        return port
+    for spare in SPARE_PORTS:
+        if spare != port and not port_blocked(spare) and not _listening(spare):
+            _save_port(base, spare)
+            return spare
+    return port
+
+
 def _move_data(old, new):
     """Chuyển cả thư mục; lỗi giữa chừng thì trả lại hết."""
     os.makedirs(os.path.dirname(new), exist_ok=True)
