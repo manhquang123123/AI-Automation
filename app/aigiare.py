@@ -1,7 +1,8 @@
 """Gọi API làm video và ảnh trả tiền của aigiare.top (1 Credit = 1đ).
 
-Ở đây chỉ có: chọn model, tra giá, xem ví, hạn mức tiền mỗi ngày và các lệnh
-gửi/hỏi/huỷ đơn. Việc chạy từng video nằm ở video_paid.py, ảnh ở image_paid.py.
+Ở đây chỉ có: xem ví, hạn mức tiền mỗi ngày và các lệnh gửi/hỏi/huỷ đơn.
+Chọn mô hình và tra giá nằm ở aigiare_models.py, việc chạy từng video ở
+video_paid.py, ảnh ở image_paid.py.
 
 Tiền bị trừ ngay lúc tạo đơn, đơn lỗi thì web tự hoàn. Mỗi đơn có một mã chống
 trùng (Idempotency-Key): gửi lại cùng mã trong 10 phút thì web trả về đúng đơn
@@ -18,13 +19,8 @@ import requests
 import webapp_db as db
 
 BASE = "https://aigiare.top/api"
-SECONDS = (6, 8, 10, 15, 20, 30, 60)
-RESOLUTIONS = ("720p", "1080p", "2K", "4K")
-ASPECTS = ("auto", "9:16", "16:9", "1:1")
 CATALOG_TTL = 600
 WALLET_TTL = 60
-_UP = {"2K": "2k-upscale", "4K": "4k-upscale"}
-_NO_1080 = ("720p", "2K", "4K")
 
 
 class Wait(Exception):
@@ -45,85 +41,6 @@ class Unsure(Exception):
     def __init__(self, message, seconds=10):
         super().__init__(message)
         self.seconds = seconds
-
-
-# ---------------- Chọn model ----------------
-# source: tool phải gửi kèm gì. video = đoạn video gốc, frames = vài khung hình,
-# "" = chỉ cần chữ. table: bảng giá thứ mấy của model. Đường xếp trước được
-# dùng trước; đường cùng loại xếp sau chỉ thay khi đường trước bảo trì và
-# không đắt hơn.
-
-def _omni(mode):
-    def body(sec, res, asp):
-        out = {"mode": mode, "resolution": _UP.get(res, res), "aspect_ratio": asp}
-        return out if mode == "v2v" else {**out, "duration": str(sec)}
-    return body
-
-
-def _grok9(mode):
-    return lambda sec, res, asp: {"mode": mode, "duration": str(sec),
-                                  "resolution": _UP.get(res, res), "aspect_ratio": asp}
-
-
-def _grok22(sec, res, asp):
-    return {"mode": "t2v", "seconds": str(sec), "resolution": _UP.get(res, res), "aspect_ratio": asp}
-
-
-def _muse(sec, res, asp):
-    return {"duration": str(sec), "aspect_ratio": asp,
-            "upscale4k": {"2K": "2k", "4K": "4k"}.get(res, "goc")}
-
-
-_WORDS = ("youtube", "text")
-ROUTES = (
-    {"kinds": ("reel",), "model": "omni-flash-1-2", "server": "sv25", "name": "Omni Flash 1.2",
-     "seconds": (10,), "res": RESOLUTIONS, "aspects": ("9:16", "16:9"), "source": "video",
-     "field": "video_url", "body": _omni("v2v"), "table": 0, "prompt_max": 8000},
-    {"kinds": ("reel",), "model": "omni-flash-1-2", "server": "sv25", "name": "Omni Flash 1.2",
-     "seconds": (6, 8, 15), "res": RESOLUTIONS, "aspects": ("9:16", "16:9"), "source": "frames",
-     "field": "image_urls", "body": _omni("ref"), "table": 0, "prompt_max": 8000},
-    {"kinds": ("reel",), "model": "grok-imagine-video-1.5", "server": "sv9", "name": "Grok 1.5",
-     "seconds": (6, 8, 10, 15), "res": _NO_1080, "aspects": ("1:1",), "source": "frames",
-     "field": "image_urls", "body": _grok9("15:ref"), "table": 1, "prompt_max": 8000},
-    {"kinds": _WORDS, "model": "grok-imagine-video-1.5", "server": "sv9", "name": "Grok 1.5",
-     "seconds": (6, 8, 10, 15), "res": RESOLUTIONS, "aspects": ("9:16", "16:9", "1:1"), "source": "",
-     "field": "", "body": _grok9("15:t2v"), "table": 0, "prompt_max": 8000},
-    {"kinds": _WORDS, "model": "grok-video-15", "server": "sv22", "name": "Grok 1.5 (SV22)",
-     "seconds": (6, 8, 10, 15), "res": RESOLUTIONS, "aspects": ("9:16", "16:9", "1:1"), "source": "",
-     "field": "", "body": _grok22, "table": 0, "prompt_max": 8000},
-    {"kinds": ("reel",), "model": "muse-video-4", "server": "sv49", "name": "Muse Video",
-     "seconds": (20, 30, 60), "res": _NO_1080, "aspects": ("9:16", "16:9", "1:1"), "source": "video",
-     "field": "video_urls", "body": _muse, "table": 0, "prompt_max": 3900},
-    {"kinds": _WORDS, "model": "muse-video-4", "server": "sv49", "name": "Muse Video",
-     "seconds": (20, 30, 60), "res": _NO_1080, "aspects": ("9:16", "16:9", "1:1"), "source": "",
-     "field": "", "body": _muse, "table": 0, "prompt_max": 3900},
-)
-_MANY = {"image_urls", "video_urls"}        # các ô nhận danh sách link
-
-
-def routes(kind, seconds, resolution, aspect):
-    """Các đường làm được đúng yêu cầu. Không có thì báo rõ phải đổi gì."""
-    aspect = "9:16" if aspect == "auto" else aspect
-    out = [r for r in ROUTES if kind in r["kinds"] and seconds in r["seconds"]
-           and resolution in r["res"] and aspect in r["aspects"]]
-    if out:
-        return out
-    what = "Reel" if kind == "reel" else "video này"
-    if resolution == "1080p" and seconds >= 20:
-        raise ValueError("video từ 20 giây không có 1080p, chọn 720p, 2K hoặc 4K")
-    if resolution == "1080p" and aspect == "1:1":
-        raise ValueError(f"{what} khung vuông không có 1080p, chọn 720p, 2K hoặc 4K")
-    raise ValueError(f"chưa có model làm được {what} {seconds} giây, {resolution}, {aspect}")
-
-
-def build(route, seconds, resolution, aspect, prompt, urls=()):
-    """Nội dung đơn gửi đi. Khung hình và thời lượng luôn ghi rõ, vì bỏ trống
-    là web làm ngang 16:9."""
-    body = {"model": route["model"], "server_id": route["server"], "strict": True,
-            "prompt": prompt[:route["prompt_max"]], **route["body"](seconds, resolution, aspect)}
-    if route["field"]:
-        body[route["field"]] = list(urls) if route["field"] in _MANY else urls[0]
-    return body
 
 
 _catalog, _cat_lock = {}, threading.Lock()
@@ -263,62 +180,29 @@ def upload_file(f, ext, mime):
     return str(url)
 
 
-# ---------------- Giá và tình trạng model ----------------
+# ---------------- Thông tin mô hình ----------------
 
-def _model(model):
-    """Thông tin công khai của model (không cần key), nhớ 10 phút."""
+def model(mid):
+    """Thông tin công khai của 1 mô hình (không cần key), nhớ 10 phút. Refused:
+    web không có mô hình này. Wait/Unsure: chưa tra được."""
     with _cat_lock:
-        at, data = _catalog.get(model, (0, None))
-        if time.time() - at < (CATALOG_TTL if data else 30):
-            return data
-        try:
-            data = _api("GET", f"/v1/models/{model}", timeout=15, auth=False)
-        except (Wait, Refused, Unsure):
-            pass                # giữ bản cũ nếu có
-        _catalog[model] = (time.time(), data)
-        return data
+        at, data, error = _catalog.get(mid, (0, None, None))
+        if time.time() - at >= (CATALOG_TTL if data else 30):
+            try:
+                data, error = _api("GET", "/v1/models/" + url_quote(mid, safe="/"), timeout=10, auth=False), None
+            except Refused as e:
+                data, error = None, e
+            except (Wait, Unsure) as e:
+                error = e           # giữ bản cũ nếu có
+            _catalog[mid] = (time.time(), data, error)
+    if data is None:
+        raise error
+    return data
 
 
-def _price(route, data, seconds, resolution):
-    """Giá 1 video theo bảng giá công khai, None nếu bảng không có mức này."""
-    pricing = (data or {}).get("pricing") or {}
-    tables = pricing.get("tables") or []
-    if tables:
-        table = tables[min(route["table"], len(tables) - 1)]
-        cols = [int(re.sub(r"\D", "", str(c)) or 0) for c in table.get("columns") or []]
-        # bảng không ghi đúng số giây này thì lấy mức liền trên
-        at = next((i for i, c in enumerate(cols) if c >= seconds), None)
-        for row in table.get("rows") or []:
-            if str(row.get("label", "")).split(" ")[0].lower() == resolution.lower() and at is not None:
-                return _money(row["prices"][at])
-        return None
-    if resolution != "720p":    # model này không ghi giá nâng nét
-        return None
-    return next((_money(i.get("price")) for i in pricing.get("items") or []
-                 if i.get("label") == f"{seconds}s"), None)
-
-
-def _down(data):
+def down(data):
     return bool(data) and (data.get("enabled") is False or bool(data.get("maintenance"))
                            or data.get("server_status") == "maintenance")
-
-
-def quote(kind, seconds, resolution, aspect):
-    """Model sẽ dùng: {route, name, price, eta, down}. price/eta None nếu chưa tra được."""
-    found = []
-    for route in routes(kind, seconds, resolution, aspect):
-        data = _model(route["model"])
-        eta = next((s.get("eta_seconds") for s in (data or {}).get("available_servers") or []
-                    if s.get("model_id") == route["model"]), None)
-        found.append({"route": route, "name": route["name"], "eta": eta, "down": _down(data),
-                      "price": _price(route, data, seconds, resolution)})
-    first = found[0]
-    if first["down"]:
-        for other in found[1:]:
-            if not other["down"] and None not in (first["price"], other["price"]) \
-                    and other["price"] <= first["price"]:
-                return other
-    return first
 
 
 # ---------------- Ví ----------------

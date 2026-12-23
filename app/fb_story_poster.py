@@ -1293,10 +1293,11 @@ PART2_MAX_WORDS = 200   # trần số từ của comment "PART 2:"
 PART2_MIN_WORDS = 60
 
 
-def make_part2(story_text: str, teaser: str):
+def make_part2(story_text: str, teaser: str, label="PART 2"):
     """Lần cắt teaser thứ 2 (Prompt Story 2): đoạn NGAY SAU teaser đăng
     trên bài FB, ngắn hơn (~1/2 teaser, trong khoảng 60-200 từ), cắt ở
-    cuối câu. Trả về "PART 2: ..." hoặc None nếu bài không đủ dài."""
+    cuối câu. Trả về "PART 2: ..." hoặc None nếu bài không đủ dài.
+    label: chữ PART 2 bằng tiếng của Page."""
     n_teaser = len(teaser.split())
     if len(story_text.split()) <= n_teaser + PART2_MIN_WORDS:
         return None
@@ -1310,7 +1311,7 @@ def make_part2(story_text: str, teaser: str):
     chunk = cut_at_sentence(rest, target)
     if len(chunk.split()) < PART2_MIN_WORDS // 2:
         return None
-    return "PART 2: " + re.sub(r"\s+", " ", chunk).strip()
+    return f"{label}: " + re.sub(r"\s+", " ", chunk).strip()
 
 
 # ---------------- State ----------------
@@ -1337,10 +1338,26 @@ def save_state(path: str, state: dict) -> None:
 
 # ---------------- Chế độ schedule ----------------
 
-def _get_4_5_image(video_id: str, outpaint_prompt=None):
+IMAGE_TEXT_CHARS = 3000     # lời thoại kèm vào prompt ảnh: đa số mô hình ảnh chỉ nhận 4000 ký tự
+
+
+def image_prompt(outpaint_prompt, title, transcript):
+    """Prompt làm ảnh + nội dung video, để AI vẽ thêm đúng bối cảnh. Phần nội
+    dung nằm cuối: mô hình nhận ít chữ thì chỉ mất phần này."""
+    base = (outpaint_prompt or "").strip() or ytw.DEFAULT_OUTPAINT_PROMPT
+    text = " ".join((transcript or "").split())
+    if not text:
+        return base
+    head = (f"{base}\n\nNội dung video, chỉ để hiểu bối cảnh, không viết chữ nào trong này lên ảnh:\n"
+            f"{(title or '').strip()[:200]}\n")
+    return head + text[:max(0, min(IMAGE_TEXT_CHARS, 4000 - len(head)))]
+
+
+def _get_4_5_image(video_id: str, outpaint_prompt=None, title="", transcript=""):
     """Tải thumbnail + làm ảnh 4:5 (outpaint AI, dự phòng cắt Pillow)
     để đăng Facebook / làm ảnh đại diện WP. outpaint_prompt: prompt
-    làm ảnh riêng của Page (None = dùng prompt chung). Trả về (bytes
+    làm ảnh riêng của Page (None = dùng prompt chung); title, transcript:
+    nội dung video, kèm vào prompt để ảnh đúng chuyện. Trả về (bytes
     ảnh | None, url thumbnail | None). Nếu làm 4:5 lỗi thì trả về ảnh
     gốc; nếu tải thumbnail lỗi thì trả về (None, None) và dòng đó đăng
     text (không lỗi cả dòng)."""
@@ -1348,7 +1365,7 @@ def _get_4_5_image(video_id: str, outpaint_prompt=None):
     if img_err:
         print(f"  Cảnh báo ảnh: {img_err} — đăng bài không có ảnh.")
         return None, None
-    img_45, conv_err = ytw.make_4_5_image(img_data, outpaint_prompt)
+    img_45, conv_err = ytw.make_4_5_image(img_data, image_prompt(outpaint_prompt, title, transcript))
     if conv_err:
         print(f"  Cảnh báo ảnh 4:5: {conv_err} — dùng ảnh gốc.")
         return img_data, thumb_url
@@ -1394,7 +1411,8 @@ def ensure_wp_post(entry: dict, video_id: str, video_title: str, want_photo: boo
             if image_override is not None:
                 img_45 = image_override
             else:
-                img_45, _url = _get_4_5_image(video_id, outpaint_prompt)
+                transcript, _err = ytw.fetch_transcript(video_id, proxy=transcript_proxy)
+                img_45, _url = _get_4_5_image(video_id, outpaint_prompt, video_title, transcript)
         else:
             img_45 = None
         return (entry["wp_post_id"], entry["wp_link"], None, img_45,
@@ -1437,7 +1455,7 @@ def ensure_wp_post(entry: dict, video_id: str, video_title: str, want_photo: boo
             if _te:
                 thumb_url = None
         else:
-            img_45, thumb_url = _get_4_5_image(video_id, outpaint_prompt)
+            img_45, thumb_url = _get_4_5_image(video_id, outpaint_prompt, video_title, transcript)
             featured_bytes = img_45
     elif custom_wp_image:
         img_45 = None             # ảnh WP gán ở dưới, khỏi tải thumb YTB

@@ -85,7 +85,8 @@ def _when(item):
     if (item.get("slot_time") or "").lower() == "now" or not item.get("slot_date"):
         return "đăng ngay khi duyệt"
     y, m, d = item["slot_date"].split("-")
-    return f"{item['slot_time']} ngày {d}/{m}/{y} (giờ Mỹ)"
+    import webapp_worker as worker_mod
+    return f"{item['slot_time']} ngày {d}/{m}/{y} ({worker_mod.tz_label(db.get_page(item['page_id']))})"
 
 
 def post_text(item):
@@ -121,6 +122,16 @@ def handle_button(query):
     action, _sep, raw = str(query.get("data") or "").partition(":")
     item_id = int(raw) if raw.isdigit() else 0
     answer, buttons = "", None
+    if action in ("plan", "noplan"):
+        import planner
+        _call(token, "answerCallbackQuery", callback_query_id=query.get("id"), text="Đang làm")
+        try:
+            answer = planner.press(action, item_id)
+        except ValueError as e:
+            answer = str(e)
+        _call(token, "editMessageReplyMarkup", chat_id=chat_id, message_id=msg.get("message_id"),
+              reply_markup={"inline_keyboard": []})
+        return send(answer[:1].upper() + answer[1:])
     try:
         if action == "ok":
             answer, buttons = worker_mod.approve_item(item_id, "Telegram"), []

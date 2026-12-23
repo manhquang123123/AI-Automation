@@ -14,11 +14,13 @@ import requests
 import agent_files
 import agent_skills
 import aigiare
+import aigiare_models
 import fb_posts
 import gemini_agent
 import image_paid
 import muse_tab
 import paths
+import planner
 import posting
 import reels
 import reports
@@ -31,6 +33,10 @@ import yt_to_wp_story as ytw
 
 DEFAULT_REWRITE = ("Rewrite the idea of the source material as a brand-new original post for this Page: a strong first "
                    "line, short paragraphs, natural voice.")
+
+
+NOTES_MAX = 4000                        # sổ tay nhóm, sổ tay Page, điều AI tự ghi
+PLAN_MODES = ("ask", "auto", "off")
 
 
 class ApiError(Exception):
@@ -46,16 +52,20 @@ def init():
     videos.init()
     agent_skills.init()
     agent_files.init()
+    planner.init()
     worker_mod.on_wait = lambda item_id: threading.Thread(
         target=telegram_bot.send_approval, args=(item_id,), daemon=True).start()
 
 
-def start(url):
+def start(url, may_run=None, refresh_stats=None):
     """Bật mọi việc nền sau khi web đã mở được cổng."""
+    planner.may_run = may_run or planner.may_run
+    planner.refresh_stats = refresh_stats
     gemini_agent.BASE_URL = url
     gemini_agent.start()
     videos.start()
     reports.start()
+    planner.start()
     threading.Thread(target=fb_posts.keepalive_loop, args=(threading.Event(),),
                      daemon=True, name="keepalive").start()
 
@@ -64,6 +74,17 @@ def video_settings_changed():
     """Vừa đổi key, hạn mức...: hỏi lại ví và cho các video đang chờ chạy ngay."""
     aigiare.forget_wallet()
     video_paid.wake()
+
+
+def check_notes(text):
+    """Sổ tay được gửi cho Google và AI viết bài nên không nhận token, mật khẩu."""
+    text = str(text or "").strip()
+    if len(text) > NOTES_MAX:
+        raise ApiError(f"sổ tay tối đa {NOTES_MAX} ký tự")
+    found = gemini_agent.find_secret(text)
+    if found:
+        raise ApiError(f"sổ tay có vẻ chứa {found}, hãy bỏ phần đó: sổ tay được gửi cho AI đọc")
+    return text
 
 
 def _int_list(value, what):
@@ -385,28 +406,56 @@ class ExtraRoutes:
             r["has_file"] = bool(r["video_file"]) and os.path.isfile(r["video_file"])
             # đơn đã trả tiền mà chưa lấy được file: Làm lại không tốn thêm
             r["can_resume"] = r["state"] == "error" and bool(r["job_id"])
+            r["can_switch"] = (r["provider"] == "aigiare" and r["state"] in ("waiting", "error")
+                               and not r["job_id"] and not r["idem"])
             for k in ("video_file", "payload", "idem"):
                 r.pop(k)
         return self._ok(items=rows)
 
     def _video_quote(self, query):
         """Giá 1 video với lựa chọn đang có trên giao diện, chưa tốn tiền."""
+        only = "reel" if query.get("kind") == "reel" else None      # chỉ làm lại Reel
         try:
-            where, seconds, aspect, resolution = videos.resolve(
-                query.get("seconds"), query.get("aspect"), query.get("resolution"), query.get("provider"))
-        except ValueError as e:
+            where, seconds, aspect, resolution, m = videos.resolve(
+                query.get("seconds"), query.get("aspect"), query.get("resolution"), query.get("provider"),
+                query.get("model"), only, snap=query.get("snap") == "1")
+        except (ValueError, aigiare.Wait, aigiare.Unsure) as e:
             return self._ok(error=str(e))
         out = {}
-        for kind in ("reel", "youtube") if where == "aigiare" else ():
+        for kind in aigiare_models.WHAT if m else ():
             try:
-                q = aigiare.quote(kind, seconds, resolution, aspect)
+                q = aigiare_models.quote(m["id"], kind, seconds, resolution, aspect)
                 out[kind] = {k: q[k] for k in ("name", "price", "eta", "down")}
-            except ValueError as e:
-                out[kind] = {"error": str(e)}
-        return self._ok(provider=where, seconds=seconds, aspect=aspect, resolution=resolution, **out)
+            except (ValueError, aigiare.Wait, aigiare.Unsure) as e:
+                out[kind] = {"error": getattr(e, "short", str(e))}
+        if m:
+            out.update(model=m["id"], name=aigiare_models.name(m), down=aigiare.down(m))
+        return self._ok(provider=where, seconds=seconds, aspect=aspect, resolution=resolution,
+                        choices=videos.choices(where, m, only), **out)
 
-    def _image_models(self, query):
-        return self._ok(items=image_paid.models())
+    def _aigiare_models(self, query):
+        """Mô hình chọn được trên aigiare kèm giá. id=...: chỉ 1 mô hình, kể cả
+        mã tự nhập."""
+        kind, mid = "image" if query.get("type") == "image" else "video", (query.get("id") or "").strip()
+        s, only = db.get_all_settings(), "reel" if query.get("kind") == "reel" else None
+        if mid:
+            try:
+                rows, error = [aigiare_models.get(mid)], ""
+            except (ValueError, aigiare.Wait, aigiare.Unsure) as e:
+                return self._ok(items=[], error=str(e))
+        else:
+            rows, error = aigiare_models.load(kind)
+        if kind == "image":
+            items = [aigiare_models.image_card(m) for m in rows if m["type"] == kind]
+        else:
+            seconds = str(query.get("seconds") or s["video_seconds"])
+            ask = (int(seconds) if seconds.isdigit() else 10, query.get("resolution") or s["video_resolution"],
+                   query.get("aspect") or s["video_aspect"], only)
+            items = [aigiare_models.video_card(m, *ask) for m in rows if m["type"] == kind]
+        items = [i for i in items if i]
+        if mid and not items:
+            error = f"tool chưa dùng được mô hình {mid} để làm " + ("ảnh" if kind == "image" else "video")
+        return self._ok(items=items, error=error)
 
     def _video_wallet(self, query):
         return self._ok(provider=videos.provider(), **aigiare.wallet(fresh=query.get("fresh") == "1"))
@@ -430,7 +479,8 @@ class ExtraRoutes:
             new, bad = videos.add(part, page_id, None if data.get("make_wp") is None else bool(data["make_wp"]),
                                   prompt=str(data.get("prompt") or ""), slot_date=str(data.get("slot_date") or ""),
                                   slot_time=str(data.get("slot_time") or "auto"),
-                                  where=str(data.get("provider") or "") or None, **choice)
+                                  where=str(data.get("provider") or "") or None,
+                                  model=str(data.get("model") or "") or None, **choice)
             ids += new
             skipped += bad
         if not ids:
@@ -450,6 +500,10 @@ class ExtraRoutes:
             raise ApiError("video đang làm dở")
         videos.remake(item)
         return self._ok(message="đã xếp làm lại")
+
+    def _video_model(self, video_id):
+        videos.set_model(self._video_of(video_id), str(self._read_json().get("model") or ""))
+        return self._ok(message="đã đổi mô hình")
 
     def _video_schedule(self, video_id):
         self._require_leader()
@@ -709,6 +763,62 @@ class ExtraRoutes:
             raise ApiError(err)
         return self._ok(chat_id=chat_id)
 
+    # -- Sổ tay nhóm --
+    def _group_notes(self, group_id):
+        self._require_leader()
+        data, fields = self._read_json(), {}
+        if not any(g["id"] == group_id for g in db.list_page_groups()):
+            raise ApiError("không thấy nhóm Page", status=404)
+        if "notebook" in data:
+            fields["notebook"] = check_notes(data["notebook"])
+        if "plan_mode" in data:
+            if data["plan_mode"] not in PLAN_MODES:
+                raise ApiError("chế độ kế hoạch không hợp lệ")
+            fields["plan_mode"] = data["plan_mode"]
+        db.update_page_group(group_id, **fields)
+        self._mark_dirty()
+        return self._ok()
+
+    # -- Kế hoạch --
+    def _plan(self, query):
+        return self._ok(**planner.view())
+
+    def _plan_count(self, query):
+        return self._ok(wait=planner.waiting())
+
+    def _plan_start(self):
+        self._require_leader()
+        data = self._read_json()
+        ids = _int_list(data["page_ids"], "danh sách Page") if data.get("page_ids") else None
+        try:
+            n = planner.start_run(ids, str(data.get("day") or "tomorrow"), check_notes(data.get("wish"))[:1000])
+        except ValueError as e:
+            raise ApiError(str(e))
+        return self._ok(pages=n)
+
+    def _plan_edit(self, item_id):
+        self._require_leader()
+        try:
+            planner.edit(item_id, self._read_json())
+        except ValueError as e:
+            raise ApiError(str(e))
+        self._mark_dirty()
+        return self._ok()
+
+    def _plan_approve(self):
+        self._require_leader()
+        res = planner.approve(_int_list(self._read_json().get("ids") or [], "danh sách bài"))
+        if not res["done"] and not res["errors"]:
+            raise ApiError("các bài này đã duyệt, đã bỏ hoặc đã được thay bằng kế hoạch mới")
+        self._mark_dirty()
+        return self._ok(**res)
+
+    def _plan_drop(self):
+        self._require_leader()
+        n = planner.drop(_int_list(self._read_json().get("ids") or [], "danh sách bài"))
+        self._mark_dirty()
+        return self._ok(dropped=n)
+
     def _reports(self, query):
         try:
             days = int(query.get("days") or 7)
@@ -726,6 +836,13 @@ class ExtraRoutes:
 
 
 ROUTES = [
+    ("PUT", r"/api/page-groups/(\d+)/notebook", "_group_notes"),
+    ("GET", r"/api/plan", "_plan"),
+    ("GET", r"/api/plan/count", "_plan_count"),
+    ("POST", r"/api/plan", "_plan_start"),
+    ("POST", r"/api/plan/approve", "_plan_approve"),
+    ("POST", r"/api/plan/drop", "_plan_drop"),
+    ("PUT", r"/api/plan/(\d+)", "_plan_edit"),
     ("POST", r"/api/queue/(\d+)/approve", "_approve"),
     ("POST", r"/api/queue/(\d+)/reject", "_reject"),
     ("POST", r"/api/queue/approve", "_approve_many"),
@@ -753,10 +870,11 @@ ROUTES = [
     ("POST", r"/api/videos", "_videos_add"),
     ("GET", r"/api/videos/quote", "_video_quote"),
     ("GET", r"/api/videos/wallet", "_video_wallet"),
-    ("GET", r"/api/images/models", "_image_models"),
+    ("GET", r"/api/aigiare/models", "_aigiare_models"),
     ("GET", r"/api/videos/accounts", "_video_accounts"),
     ("POST", r"/api/videos/accounts/wake", "_video_wake"),
     ("POST", r"/api/videos/(\d+)/redo", "_video_redo"),
+    ("POST", r"/api/videos/(\d+)/model", "_video_model"),
     ("POST", r"/api/videos/(\d+)/schedule", "_video_schedule"),
     ("GET", r"/api/videos/(\d+)/file", "_video_file"),
     ("DELETE", r"/api/videos/(\d+)", "_video_delete"),

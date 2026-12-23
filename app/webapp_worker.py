@@ -48,6 +48,8 @@ try:
 except ImportError:
     image_meta = None  # thiếu file -> không đổi metadata ảnh
 
+import page_language
+
 try:
     import page_prompts
 except ImportError:
@@ -314,12 +316,20 @@ def _wp_post_gone(item, page):
     return None
 
 
-def effective_page_prompts(page_db_id):
+def _ask_writer(prompt, json_mode=False):
+    apply_settings()
+    return ytw.call_ai(ytw.AI_PROVIDER, prompt, json_mode=json_mode)
+
+
+def effective_page_prompts(page_db_id, translate=False):
     """Bộ prompt hiệu dụng cho 1 Page: mặc định trong code + ghi đè
     riêng của Page (nếu có). Trả về dict đủ 9 key (5 Story + 4 Tin
     tức) + key "outpaint" (prompt làm ảnh riêng của Page, None =
-    dùng prompt chung). Thiếu file page_prompts.py thì trả về mặc
-    định.
+    dùng prompt chung) + "part2", "part2_reply" (chữ đầu comment PART 2 và
+    câu trả lời dưới nó). Thiếu file page_prompts.py thì trả về mặc
+    định. Page không phải tiếng Anh: prompt kèm lời dặn viết bằng tiếng
+    của Page, comment có sẵn thì dùng bản dịch (translate: chưa có bản
+    dịch thì nhờ AI dịch, có thể mất cả phút).
     Prompt được truyền theo tham số xuống pipeline (không sửa biến
     toàn cục) nên luồng xử lý và luồng comment không đụng nhau dù
     2 Page dùng prompt khác nhau."""
@@ -331,11 +341,13 @@ def effective_page_prompts(page_db_id):
                 "news_caption_rewrite": None,
                 "news_link": (poster.NEWS_LINK_COMMENTS
                               if poster is not None else []),
-                "outpaint": None}
+                "outpaint": None, "part2": "PART 2", "part2_reply": PART2_REPLY_TEXT}
     overrides = db.get_page_prompts(page_db_id)
     eff = page_prompts.effective_prompts(overrides)
     eff["outpaint"] = page_prompts.effective_outpaint_prompt(overrides)
-    return eff
+    eff.update(part2="PART 2", part2_reply=PART2_REPLY_TEXT)
+    return page_language.apply(eff, overrides, (db.get_page(page_db_id) or {}).get("language"),
+                               (lambda p: _ask_writer(p, json_mode=True)) if translate else None)
 
 
 def get_us_tz():
@@ -349,6 +361,24 @@ def get_us_tz():
     except Exception:
         from datetime import timezone, timedelta
         return timezone(timedelta(hours=-5))
+
+
+US_ZONES = ("America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles")
+
+
+def tz_name(page=None):
+    """Tên múi giờ lên lịch: riêng của Page, không có thì theo Cài đặt."""
+    return (page or {}).get("tz") or db.get_all_settings().get("us_tz") or "America/New_York"
+
+
+def page_tz(page):
+    name = (page or {}).get("tz")
+    return poster.get_tz(name) if name and poster is not None else get_us_tz()
+
+
+def tz_label(page=None):
+    name = tz_name(page)
+    return "giờ Mỹ" if name in US_ZONES else "giờ " + name.split("/")[-1].replace("_", " ")
 
 
 def us_now():
@@ -424,7 +454,7 @@ def move_to_next_free_slot(item, page, now_ts):
     khi trừ jitter giờ đăng vẫn còn trong tương lai — bài được hẹn
     giờ thật thay vì đăng ngay. Trả về (slot_date, slot_time,
     slot_ts) mới, hoặc None nếu không tìm được khung nào."""
-    tz = get_us_tz()
+    tz = page_tz(page)
     now_dt = datetime.fromtimestamp(now_ts, tz=tz)
     j = db.jitter_minutes()
     earliest = now_dt + timedelta(seconds=FB_MIN_SCHEDULE_SECONDS + j * 60)
@@ -1318,7 +1348,7 @@ class Worker:
         image_override, err = resolve_image_override(item)
         if err:
             return self._fail(item_id, err, prefix)
-        prompts = effective_page_prompts(page["id"])
+        prompts = effective_page_prompts(page["id"], translate=True)
         # Bài Youtube chọn ảnh riêng: thay thumb YTB trong bài WP
         custom_wp = None if is_manual else video_thumb
         wp_fallback = None if want_photo or custom_wp else (
@@ -1381,6 +1411,9 @@ class Worker:
           with contextlib.redirect_stdout(
                 _LogCapture(threading.get_ident(), on_line=self._set_stage)):
             if is_news:
+                # Tiêu đề bài tin = tiêu đề video, nên phải đổi sang tiếng của Page.
+                if not entry.get("wp_post_id"):
+                    video_title = page_language.headline(video_title, page.get("language"), _ask_writer)
                 wp_id, wp_link, fresh_story, img_45, wp_image_link, err = (
                     poster.ensure_wp_post(entry, video_id, video_title,
                                           want_photo, wp_cfg=wp_cfg,
@@ -1406,7 +1439,8 @@ class Worker:
                                           transcript_proxy=transcript_proxy,
                                           draft=hold))
         if err:
-            if should_delete_item(err):
+            # video AI đã tốn tiền làm: giữ bài để bấm Thử lại, không xoá
+            if should_delete_item(err) and item.get("origin") not in ("video", "plan"):
                 for kind in ("story", "news"):
                     ytw.delete_story_checkpoint(f"{kind}_checkpoint_q{item_id}.json")
                 db.delete_item(item_id)
@@ -1466,7 +1500,7 @@ class Worker:
             post_text, _method = poster.cut_teaser(story_text, ending)
             db.add_log("info", f"{prefix} Teaser: ~{len(post_text.split())} từ.")
             if is_story2:
-                part2 = poster.make_part2(story_text, post_text)
+                part2 = poster.make_part2(story_text, post_text, prompts["part2"])
                 if part2:
                     part2 = build_part2_text(part2, page.get("part2_append"),
                                              page.get("part2_extra_text"))
@@ -1541,7 +1575,7 @@ class Worker:
         """Đăng/hẹn giờ bài lên Facebook (video, ảnh hoặc chữ) + ghi kết quả."""
         item_id = item["id"]
         proxies = ytw.build_proxies(page["proxy"], page["protocol"])
-        prompts = effective_page_prompts(page["id"])
+        prompts = effective_page_prompts(page["id"], translate=True)
         is_manual = bool(item.get("manual"))
         is_news = (page.get("prompt_mode") or "story") == "news"
         is_story2 = (page.get("prompt_mode") or "story") == "story2"
@@ -1631,7 +1665,7 @@ class Worker:
             page_token, page, proxies = token_entry
             if item["page_id"] not in prompts_cache:
                 prompts_cache[item["page_id"]] = effective_page_prompts(
-                    item["page_id"])
+                    item["page_id"], translate=True)
             prompts = prompts_cache[item["page_id"]]
             if item.get("fb_only"):
                 # Bài không làm WP: không comment câu tương tác / link, chỉ
@@ -1691,14 +1725,14 @@ class Worker:
                 link_list = prompts["link"] or poster.LINK_COMMENTS
             try:
                 done += self._comment_one(item, page, page_token, proxies,
-                                          tz, now, bait_list, link_list)
+                                          tz, now, bait_list, link_list, prompts["part2_reply"])
             except Exception as e:
                 db.add_log("error", f"{item_label(item)} Lỗi comment: {e}")
         return done
 
     @staticmethod
     def _comment_one(item, page, page_token, proxies, tz, now,
-                     bait_comments, link_comments):
+                     bait_comments, link_comments, part2_reply=PART2_REPLY_TEXT):
         """Đăng comment cho 1 bài. Trả về số comment đã đăng thành công.
         bait_comments/link_comments: mẫu của Page này (mặc định nếu
         Page chưa sửa riêng). bait_comments rỗng (chế độ tin tức) thì
@@ -1764,7 +1798,7 @@ class Worker:
             if cid:
                 _c, err = poster.post_fb_comment(
                     cid, page_token,
-                    PART2_REPLY_TEXT.format(link=item["wp_link"]),
+                    part2_reply.format(link=item["wp_link"]),
                     page["cookies"], proxies)
                 if err:
                     db.add_log("error", f"{label} Lỗi trả lời link dưới PART 2: {err}")

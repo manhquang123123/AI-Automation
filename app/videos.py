@@ -20,8 +20,10 @@ from urllib.parse import quote
 import requests
 
 import aigiare
+import aigiare_models
 import muse2api_link
 import paths
+import page_language
 import posting
 import webapp_db as db
 
@@ -41,10 +43,12 @@ ERROR_REST = 1800           # lỗi khác: nghỉ 30 phút rồi thử lại
 
 _COLS = ("page_id", "state", "job_id", "account_id", "account_label", "step",
          "progress", "error", "source_caption", "title", "video_file",
-         "queue_id", "auto_retries", "prompt", "payload", "idem", "cost", "model")
+         "queue_id", "auto_retries", "prompt", "payload", "idem", "cost", "model",
+         "model_id", "seconds", "aspect", "resolution", "has_text")
 _NEW_COLS = (("provider", "TEXT NOT NULL DEFAULT 'muse'"), ("resolution", "TEXT NOT NULL DEFAULT '720p'"),
              ("payload", "TEXT NOT NULL DEFAULT ''"), ("idem", "TEXT NOT NULL DEFAULT ''"),
-             ("cost", "INTEGER NOT NULL DEFAULT 0"), ("model", "TEXT NOT NULL DEFAULT ''"))
+             ("cost", "INTEGER NOT NULL DEFAULT 0"), ("model", "TEXT NOT NULL DEFAULT ''"),
+             ("model_id", "TEXT NOT NULL DEFAULT ''"), ("has_text", "INTEGER NOT NULL DEFAULT 0"))
 _wake = threading.Event()
 _finish_lock = threading.Lock()     # nhiều video xong cùng lúc không giành 1 khung giờ
 _thread = None
@@ -91,9 +95,9 @@ def init():
 
 
 def provider():
-    """Nơi làm video mặc định theo Cài đặt."""
+    """Nơi làm video theo Cài đặt."""
     want = db.get_all_settings()["video_provider"]
-    return want if want in PROVIDERS else "aigiare" if aigiare.key() else "muse"
+    return want if want in PROVIDERS else "aigiare"
 
 
 def parallel():
@@ -103,21 +107,37 @@ def parallel():
         return 2
 
 
-def options(where):
-    """(thời lượng, khung hình, độ nét) chọn được ở nơi làm video này."""
+def choices(where, m=None, kind=None):
+    """{seconds, resolutions, aspects} chọn được. Danh sách rỗng: không có gì để
+    chọn. m là mô hình aigiare đang dùng."""
     if where == "aigiare":
-        return aigiare.SECONDS, aigiare.ASPECTS, aigiare.RESOLUTIONS
-    return SECONDS_CHOICES, ASPECTS, ("720p",)
+        return aigiare_models.choices(m, kind)
+    return {"seconds": list(SECONDS_CHOICES), "resolutions": [], "aspects": ["9:16", "16:9", "auto"]}
 
 
 def check_settings(data):
-    """Lỗi của các mục cài đặt video sắp lưu | None."""
-    for name, what, allowed in (("video_provider", "nơi làm video", ("auto", *PROVIDERS)),
-                                ("video_seconds", "thời lượng video", aigiare.SECONDS),
-                                ("video_aspect", "khung hình video", aigiare.ASPECTS),
-                                ("video_resolution", "độ nét video", aigiare.RESOLUTIONS)):
-        if name in data and str(data[name]) not in map(str, allowed):
-            return f"{what} phải là một trong: " + ", ".join(map(str, allowed))
+    """Lỗi của các mục cài đặt video sắp lưu | None. Chỉ soi mục vừa đổi, để
+    web aigiare chết hay gỡ mô hình cũ vẫn lưu được các mục khác."""
+    now = db.get_all_settings()
+    names = ("video_provider", "video_model", "video_seconds", "video_aspect", "video_resolution")
+    new = {k: str(data[k]).strip() for k in names if k in data and str(data[k]).strip() != now[k]}
+    data.update(new)
+    if new.get("video_provider", "aigiare") not in PROVIDERS:
+        return "nơi làm video phải là aigiare hoặc muse"
+    if new:
+        both = {**now, **new}
+        where = both["video_provider"]
+        try:
+            if "video_model" in new:
+                m = aigiare_models.get(both["video_model"])
+                if m["type"] != "video" or not aigiare_models.choices(m)["kinds"]:
+                    return f"tool không làm video được bằng mô hình {both['video_model']}"
+            resolve(*(new.get(k) for k in ("video_seconds", "video_aspect", "video_resolution")),
+                    where if where in PROVIDERS else None, both["video_model"])
+        except ValueError as e:
+            return str(e)
+        except (aigiare.Wait, aigiare.Unsure):
+            pass                    # web đang chết: cứ lưu, lúc làm video sẽ kiểm tra lại
     if "video_daily_limit" in data:
         text = str(data["video_daily_limit"]).strip()
         if re.fullmatch(r"\d{1,3}([.,]\d{3})+", text):      # 20.000
@@ -162,41 +182,55 @@ def parse_link(url):
     return None
 
 
-def resolve(seconds=None, aspect=None, resolution=None, where=None):
-    """Điền mặc định và kiểm tra. Trả về (nơi làm, giây, khung hình, độ nét)."""
+def resolve(seconds=None, aspect=None, resolution=None, where=None, model=None, kind=None, snap=False):
+    """Điền chỗ trống theo Cài đặt rồi kiểm tra với mô hình sẽ dùng. Mục lấy từ
+    Cài đặt mà mô hình không có thì lấy mức gần nhất; mục được yêu cầu rõ thì
+    báo lỗi (snap=True: cũng lấy mức gần nhất).
+    Trả về (nơi làm, giây, khung hình, độ nét, mô hình | None)."""
     s = db.get_all_settings()
     where = where or provider()
     if where not in PROVIDERS:
         raise ValueError("nơi làm video phải là muse hoặc aigiare")
-    all_sec, all_asp, all_res = options(where)
     try:
-        seconds = int(seconds or 0) or (int(s["video_seconds"]) if int(s["video_seconds"]) in all_sec else 10)
+        want_sec = int(seconds or s["video_seconds"])
     except (TypeError, ValueError):
         raise ValueError("thời lượng phải là số")
-    aspect = aspect or (s["video_aspect"] if s["video_aspect"] in all_asp else "9:16")
-    resolution = {"2k": "2K", "4k": "4K"}.get(str(resolution or ""), resolution) \
-        or (s["video_resolution"] if s["video_resolution"] in all_res else "720p")
-    if seconds not in all_sec:
-        raise ValueError(f"làm bằng {PROVIDERS[where]} thì thời lượng phải là "
-                         + ", ".join(map(str, all_sec)) + " giây")
-    if aspect not in all_asp:
-        raise ValueError(f"làm bằng {PROVIDERS[where]} thì khung hình phải là " + ", ".join(all_asp))
-    if resolution not in all_res:
-        raise ValueError(f"làm bằng {PROVIDERS[where]} thì độ nét phải là " + ", ".join(all_res))
-    return where, seconds, aspect, resolution
+    want_asp = str(aspect or s["video_aspect"])
+    want_res = str(resolution or s["video_resolution"])
+    want_res = aigiare_models.canon_res(want_res) or want_res
+    if where == "aigiare":
+        m = aigiare_models.get(model or s["video_model"])
+        c, who = aigiare_models.choices(m, kind), aigiare_models.name(m)
+        if m["type"] != "video" or not c["kinds"]:
+            raise ValueError(f"tool không làm video được bằng {who}, hãy chọn mô hình khác")
+        got = aigiare_models.fit(m, want_sec, want_res, want_asp, kind)
+    else:
+        m, c, who = None, choices("muse"), "acc Muse"
+        got = (min(SECONDS_CHOICES, key=lambda x: (abs(x - want_sec), x)), "720p",
+               want_asp if want_asp in c["aspects"] else "9:16")
+    for given, want, have, allowed, unit in ((seconds, want_sec, got[0], c["seconds"], " giây"),
+                                             (resolution, want_res, got[1], c["resolutions"] or ["720p"], ""),
+                                             (aspect, want_asp, got[2], c["aspects"], "")):
+        if given and want != have and not snap:
+            raise ValueError(f"{who} không có {want}{unit}, chọn " + ", ".join(map(str, allowed)) + unit)
+    return where, got[0], got[2], got[1], m
 
 
 def add(links, page_id=0, make_wp=None, seconds=None, aspect=None, prompt="",
-        slot_date="", slot_time="auto", where=None, resolution=None):
+        slot_date="", slot_time="auto", where=None, resolution=None, model=None):
     """Thêm link vào hàng đợi làm video. page_id = 0: chỉ làm, không lên lịch.
     Link rỗng ("") = làm từ lời mô tả ở prompt. Ô nào bỏ trống thì lấy theo Cài
     đặt. Trả về ([id], [dòng bị bỏ + lý do])."""
     page = db.get_page(int(page_id)) if page_id else None
     if page_id and page is None:
         raise ValueError("không thấy Page")
-    where, seconds, aspect, resolution = resolve(seconds, aspect, resolution, where)
+    where = where or provider()
     if where == "aigiare" and not aigiare.key():
-        raise ValueError("chưa điền key aigiare ở Cài đặt")
+        raise ValueError("chưa điền key aigiare ở Cài đặt. Điền key, hoặc chọn làm bằng acc Muse")
+    try:
+        where, seconds, aspect, resolution, m = resolve(seconds, aspect, resolution, where, model)
+    except (aigiare.Wait, aigiare.Unsure) as e:
+        raise ValueError(f"chưa xem được mô hình trên aigiare: {e}. Thử lại sau ít phút")
     prompt = (prompt or "").strip()[:4000]
     if len(links) > MAX_LINKS:
         raise ValueError(f"tối đa {MAX_LINKS} link mỗi lần")
@@ -213,9 +247,9 @@ def add(links, page_id=0, make_wp=None, seconds=None, aspect=None, prompt="",
             skipped.append(f"{url[:80]} — không phải link video Facebook hoặc YouTube")
             continue
         kind, source_id = found
-        if where == "aigiare":
+        if m:
             try:
-                aigiare.routes(kind, seconds, resolution, aspect)
+                aigiare_models.plan(m, kind, seconds, resolution, "9:16" if aspect == "auto" else aspect)
             except ValueError as e:
                 skipped.append(str(e))
                 continue
@@ -226,11 +260,12 @@ def add(links, page_id=0, make_wp=None, seconds=None, aspect=None, prompt="",
             continue
         ids.append(db.run(
             "INSERT INTO video_jobs (kind, url, source_id, page_id, make_wp, seconds,"
-            " aspect, prompt, slot_date, slot_time, step, provider, resolution, created_at, updated_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " aspect, prompt, slot_date, slot_time, step, provider, resolution, model_id, model,"
+            " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (kind, url, source_id, int(page_id or 0), 1 if make_wp else 0, seconds,
              aspect, prompt, slot_date or "", slot_time or "auto",
-             "Đang chờ tới lượt", where, resolution, now, now)))
+             "Đang chờ tới lượt", where, resolution, m["id"] if m else "",
+             aigiare_models.name(m) if m else "", now, now)))
         if url:
             db.mark_source(kind, source_id)
     if ids:
@@ -283,6 +318,22 @@ def remake(item):
     _wake_up(item["provider"], item["id"])
 
 
+def set_model(item, mid):
+    """Đổi mô hình cho video chưa đặt đơn (vd mô hình cũ đang bảo trì) rồi làm
+    lại. Giây, nét, khung không có ở mô hình mới thì lấy mức gần nhất."""
+    if item["provider"] != "aigiare" or item["state"] not in ("waiting", "error") or item["job_id"] or item["idem"]:
+        raise ValueError("chỉ đổi được mô hình khi video chưa đặt đơn ở aigiare")
+    try:
+        _w, seconds, aspect, resolution, m = resolve(item["seconds"], item["aspect"], item["resolution"],
+                                                     "aigiare", mid, item["kind"], snap=True)
+    except (aigiare.Wait, aigiare.Unsure) as e:
+        raise ValueError(f"chưa xem được mô hình này: {e}")
+    aigiare_models.plan(m, item["kind"], seconds, resolution, "9:16" if aspect == "auto" else aspect)
+    update(item["id"], model_id=m["id"], seconds=seconds, aspect=aspect, resolution=resolution)
+    remake(get(item["id"]))
+    update(item["id"], model=aigiare_models.name(m))
+
+
 def delete(item):
     _drop_job(item)
     _drop_video(item["video_file"])
@@ -328,7 +379,8 @@ def clear_mark(account_id=None):
 
 def _submit(item, account):
     s = db.get_all_settings()
-    prompt = item["prompt"].strip() or s["video_prompt"].strip()
+    prompt = " ".join(x for x in (item["prompt"].strip() or s["video_prompt"].strip(),
+                                  page_language.speech(item["page_id"])) if x)
     if item["kind"] == "reel":
         body = {"parts": ["remake"], "urls": item["url"], "opts": {
             "proxy": s["scrape_proxy"].strip(),
@@ -382,16 +434,30 @@ def _source_text(item, job):
         text, err = ytw.fetch_transcript(item["source_id"], proxy=proxy)
         if not err and text:
             caption = text
+            update(item["id"], has_text=1)
     return title, "\n\n".join(x for x in (title, caption) if x)
 
 
 def schedule(item, page_id=None):
-    """Đưa video đã xong vào lịch đăng của Page. Trả về id bài."""
+    """Đưa video đã xong vào lịch đăng của Page. Trả về id bài. Video từ link
+    YouTube có lời thoại và có làm WordPress thì thành bài YouTube bình thường:
+    story viết theo prompt của Page, caption cắt từ story, đăng kèm video này."""
     page_id = int(page_id or item["page_id"] or 0)
     if not page_id:
         raise ValueError("chưa chọn Page để đăng video này")
     if item["state"] != "done" or not os.path.isfile(item["video_file"]):
         raise ValueError("video chưa làm xong hoặc file đã bị xoá")
+    page = db.get_page(page_id)
+    if page and item["slot_date"] and ":" in item["slot_time"] and (
+            posting.slot_marker(page, item["slot_date"], item["slot_time"]) <= time.time() + posting.LEAD_SECONDS):
+        db.add_log("info", f"Video #{item['id']} xong thì giờ đăng đã qua, chuyển sang khung giờ trống kế tiếp.")
+        item = {**item, "slot_date": "", "slot_time": "auto"}
+    if item["kind"] == "youtube" and item["make_wp"] and item["has_text"]:
+        new_id = posting.create_youtube_post(
+            page_id, item["url"], item["source_id"], item["video_file"], item["title"],
+            item["slot_date"], item["slot_time"])
+        update(item["id"], queue_id=new_id, page_id=page_id)
+        return new_id
     source = item["source_caption"].strip()
     request = ("The post carries a short video. Write for that video."
                + ("" if source else " No description of the video is available: write a short, "

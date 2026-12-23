@@ -6,6 +6,7 @@ const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const ICO = {
   home: svg('<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>'),
   agent: svg('<path d="M12 3l1.8 4.7L18.5 9.500l-4.7 1.800L12 16l-1.8-4.700L5.5 9.500l4.7-1.800z"/><path d="M18.5 15.500l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>'),
+  plan: svg('<path d="M8 4.500h8v3H8z"/><path d="M8 6H5.500v14.500h13V6H16"/><path d="M9 12l1.300 1.300L12.500 11M14.500 12.500H16M9 16.500h7"/>'),
   check: svg('<circle cx="12" cy="12" r="9"/><path d="M8 12.300l2.7 2.700L16 9.5"/>'),
   cal: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
   find: svg('<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.500L21 21"/>'),
@@ -21,18 +22,19 @@ const ICO = {
 };
 
 // ---------- Thanh icon ----------
-const RAIL = [["dash", "home", "Tổng quan"], ["agent", "agent", "AI Agent"], ["approve", "check", "Chờ duyệt"],
+const RAIL = [["dash", "home", "Tổng quan"], ["agent", "agent", "AI Agent"], ["plan", "plan", "Kế hoạch"], ["approve", "check", "Chờ duyệt"],
   ["sheet", "cal", "Lịch đăng"], ["find", "find", "Tìm bài"], ["video", "video", "Video"], ["report", "chart", "Báo cáo"],
   null, ["muse", "muse", "Muse"], ["logs", "log", "Nhật ký"], ["settings", "gear", "Cài đặt"]];
-const EXTRA_VIEWS = ["agent", "approve", "find", "video", "report"];
+const EXTRA_VIEWS = ["agent", "plan", "approve", "find", "video", "report"];
 let waitCount = 0;
 function renderRail() {
   $("rail").innerHTML = RAIL.map(r => !r ? '<span class="rail-gap"></span>' :
     `<button class="${currentView === r[0] ? "active" : ""}" onclick="showView('${r[0]}')">${ICO[r[1]]}${r[2]}${
-      r[0] === "approve" && waitCount ? `<span class="rail-n">${waitCount}</span>` : ""}</button>`).join("");
+      ({ approve: waitCount, plan: planWait })[r[0]] ? `<span class="rail-n">${r[0] === "plan" ? planWait : waitCount}</span>` : ""}</button>`).join("");
 }
 function showExtra(view) {
   if (view === "agent") agOpen();
+  if (view === "plan") khOpen();
   if (view === "approve") apLoad();
   if (view === "find") fdOpen();
   if (view === "video") vdOpen();
@@ -41,13 +43,15 @@ function showExtra(view) {
 async function refreshWait() {
   try {
     const n = (await api("GET", "/api/queue?status=pending")).items.filter(i => i.approval === "wait").length;
-    if (n !== waitCount) { waitCount = n; renderRail(); }
+    const k = (await api("GET", "/api/plan/count")).wait;
+    if (n !== waitCount || k !== planWait) { waitCount = n; planWait = k; renderRail(); }
   } catch (e) { /* tool đang mở lại */ }
 }
 // Vẽ lại đúng màn hình đang mở sau khi sửa 1 bài
 function refreshCurrent() {
   refreshWait();
   if (currentView === "approve") return apLoad();
+  if (currentView === "plan") return khLoad();
   if (currentView === "dash") return loadDashboard();
   if (currentView === "video") return vdLoad();
   return loadSheet();
@@ -252,8 +256,9 @@ async function plRefresh() {              // tự làm mới: chỉ vẽ lại l
   if (!p || $("pv-modal")) return;
   if (await plFetch(p, true)) { plPaint(); ensureStats(p.id); fbEnsure(p); }
 }
-async function itMove(id, day, time) {
-  if (usNow && `${day} ${time}` <= `${usNow.date} ${usNow.time}`) { toast(`${time} ngày ${day.split("-").reverse().join("/")} đã qua, chọn giờ khác.`, true); return; }
+async function itMove(id, day, time, pageId) {
+  const now = clockIn(pageTz(pageId || activePageId));
+  if (`${day} ${time}` <= `${now.date} ${now.time}`) { toast(`${time} ngày ${day.split("-").reverse().join("/")} đã qua, chọn giờ khác.`, true); return; }
   if (await act(() => api("PUT", "/api/queue/" + id, { slot_date: day, slot_time: time }), `Đã chuyển sang ${time} ngày ${day.split("-").reverse().join("/")}.`)) refreshCurrent();
 }
 async function itApprove(id, btn) {
@@ -285,19 +290,19 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && $("pv-moda
 // Phần đầu cửa sổ Xem trước: ảnh/video, giờ đăng, các nút xử lý bài
 function pvTopHtml(id, d) {
   const it = d.item, open = ["pending", "error"].includes(it.status), wait = it.status === "pending" && it.approval === "wait";
-  const [, label] = itState(it), now = it.slot_time === "now" || !it.slot_date;
+  const [, label] = itState(it), now = it.slot_time === "now" || !it.slot_date, tz = pageTz(it.page_id);
   const media = d.has_video && !it.fb_post_id ? `<video controls preload="metadata" src="/api/queue/${id}/video" onerror="this.parentNode.remove()"></video>`
     : d.has_image ? `<img src="/api/queue/${id}/image?t=${Date.now()}" alt="">`
     : it.has_composite ? `<img src="/api/queue/${id}/composite" alt="">` : "";
   return `<div class="pv-top">${media ? `<div class="pv-media">${media}</div>` : ""}<div class="pv-info">
     <div class="tagrow" style="margin:0"><span class="tag">${esc(it.page_name)}</span><span class="tag">${label || "Đã đăng"}</span>
-      <span class="tag">${d.fb_only ? "Chỉ Facebook" : "WordPress + Facebook"}</span>${it.origin ? `<span class="tag">${{ agent: "AI Agent tạo", ai: "AI viết", scrape: "Từ bài cào", video: "Video Muse" }[it.origin] || ""}</span>` : ""}</div>
+      <span class="tag">${d.fb_only ? "Chỉ Facebook" : "WordPress + Facebook"}</span>${it.origin ? `<span class="tag">${{ plan: "Theo kế hoạch", agent: "AI Agent tạo", ai: "AI viết", scrape: "Từ bài cào", video: "Video Muse" }[it.origin] || ""}</span>` : ""}</div>
     ${it.error ? `<div class="err">${esc(it.error)}</div>` : ""}
-    ${open ? `<div class="row"><b>Giờ đăng</b><input type="date" id="pv-date" value="${esc(it.slot_date || (usNow ? usNow.date : ""))}" ${now ? "disabled" : ""}>
+    ${open ? `<div class="row"><b>Giờ đăng${tz === baseTz ? "" : ` (${tzLabel(tz)})`}</b><input type="date" id="pv-date" data-page="${it.page_id}" value="${esc(it.slot_date || clockIn(tz).date)}" ${now ? "disabled" : ""}>
       <input type="time" id="pv-time" value="${esc(now ? "08:00" : it.slot_time)}" ${now ? "disabled" : ""}>
       <label style="margin:0"><input type="checkbox" id="pv-now" ${now ? "checked" : ""} onchange="$('pv-date').disabled = $('pv-time').disabled = this.checked"> Đăng ngay</label>
       <button class="small" onclick="pvMove(${id})">Đổi giờ</button></div>`
-      : `<div><b>${it.scheduled_ts ? fmtDateTime(it.scheduled_ts) : ""}</b></div>`}
+      : `<div><b>${it.scheduled_ts ? fmtPage(it.scheduled_ts, it.page_id) : ""}</b></div>`}
     <div class="row">${linkBtn(it.fb_link, "Bài Facebook")}${linkBtn(it.wp_link, "Bài WordPress")}
       ${open && !d.has_video ? `<button class="small" onclick="pvDraw(${id})">Vẽ ảnh AI mới</button><button class="small" onclick="pvCollage(${id}, '${esc(it.video_id)}')">Ghép ảnh</button>` : ""}
       ${it.status === "error" ? `<button class="small" onclick="retryItem(${id}); closePreview()">Thử lại</button>` : ""}
@@ -307,7 +312,7 @@ function pvTopHtml(id, d) {
   </div></div>`;
 }
 async function pvMove(id) {
-  if (!$("pv-now").checked) return itMove(id, $("pv-date").value, $("pv-time").value);
+  if (!$("pv-now").checked) return itMove(id, $("pv-date").value, $("pv-time").value, Number($("pv-date").dataset.page));
   if (await act(() => api("PUT", "/api/queue/" + id, { slot_date: "", slot_time: "now" }), "Bài sẽ đăng ngay khi tới lượt.")) refreshCurrent();
 }
 async function pvApprove(id, btn) { if (await savePreview(id, false)) await itApprove(id, btn); }
@@ -337,29 +342,31 @@ function aiFormHtml(p) {
       <div class="field"><label>Yêu cầu</label><textarea id="ai-req" rows="3" placeholder="vd: 5 mẹo giữ rau tươi cả tuần, giọng gần gũi, kết bằng 1 câu hỏi"></textarea></div>
       <div class="field"><label>Tư liệu để AI dựa vào (không bắt buộc)</label><textarea id="ai-src" rows="3"></textarea></div>
       <div class="row"><label><input type="checkbox" id="ai-wp" ${p.make_wp === 0 ? "" : "checked"}> Làm bài WordPress, gắn link vào bình luận</label>
-        <label><input type="checkbox" id="ai-img" checked> AI vẽ ảnh</label>
+        <label><input type="checkbox" id="ai-img" checked onchange="aiImg()"> AI vẽ ảnh</label>
         <label>Bài WordPress dài <input type="number" id="ai-words" value="700" min="150" max="3000" step="50" style="width:80px"> từ</label></div>
+      <div class="field" id="ai-imgbox" style="margin-top:8px"><label>Prompt vẽ ảnh (để trống thì AI tự nghĩ theo bài)</label><textarea id="ai-imgp" rows="2" placeholder="vd: giỏ rau tươi trên bàn gỗ, nắng sớm, chụp cận cảnh"></textarea></div>
       <div class="row" style="margin-top:8px"><select id="ai-when" onchange="aiWhen()"><option value="auto">Khung giờ trống kế tiếp</option><option value="at">Chọn ngày giờ</option><option value="now">Đăng ngay khi duyệt</option></select>
         <span id="ai-at" hidden><input type="date" id="ai-date" value="${usNow ? usNow.date : ""}"> <input type="time" id="ai-time" value="08:00"></span>
         <button class="primary" onclick="aiCreate(this)">Tạo bài</button></div>
     </div></details>`;
 }
 function aiWhen() { $("ai-at").hidden = $("ai-when").value !== "at"; }
-const AI_IDS = ["ai-req", "ai-src", "ai-words", "ai-when", "ai-date", "ai-time"];
+function aiImg() { $("ai-imgbox").hidden = !$("ai-img").checked; }
+const AI_IDS = ["ai-req", "ai-src", "ai-imgp", "ai-words", "ai-when", "ai-date", "ai-time"];
 function aiSnap() { return $("ai-req") ? { page: sheetPageId, v: AI_IDS.map(i => $(i).value), wp: $("ai-wp").checked, img: $("ai-img").checked, open: $("ai-details").open } : null; }
 function aiRestore(s, pageId) {
   if (!s || s.page !== pageId) return;
   AI_IDS.forEach((i, n) => { $(i).value = s.v[n]; });
-  $("ai-wp").checked = s.wp; $("ai-img").checked = s.img; $("ai-details").open = s.open; aiWhen();
+  $("ai-wp").checked = s.wp; $("ai-img").checked = s.img; $("ai-details").open = s.open; aiWhen(); aiImg();
 }
 async function aiCreate(btn) {
   const when = $("ai-when").value;
   const r = await act(() => api("POST", "/api/queue/ai", { page_id: activePageId, request: $("ai-req").value, source: $("ai-src").value,
-    make_wp: $("ai-wp").checked, image: $("ai-img").checked ? "ai" : "none", words: $("ai-words").value,
+    make_wp: $("ai-wp").checked, image: $("ai-img").checked ? "ai" : "none", image_prompt: $("ai-imgp").value, words: $("ai-words").value,
     slot_time: when === "at" ? $("ai-time").value : when, slot_date: when === "at" ? $("ai-date").value : "" }),
     d => `Đã xếp ${d.slot_time === "now" ? "đăng ngay" : d.slot_time + " ngày " + d.slot_date.split("-").reverse().join("/")}. AI đang viết.`, btn);
   if (!r) return;
-  $("ai-req").value = $("ai-src").value = "";
+  $("ai-req").value = $("ai-src").value = $("ai-imgp").value = "";
   plJump(r.slot_date || sheetToday()); pgCreate = false; loadSheet();
 }
 
@@ -394,7 +401,7 @@ async function apLoad() {
     ${apItems.length ? `<div class="ap-grid">${apItems.map(it => {
       const pic = itPic(it, null);
       return `<div class="ap"><div class="row"><label style="margin:0"><input type="checkbox" ${apPick.has(it.id) ? "checked" : ""} onchange="apToggle(${it.id}, this.checked)"> <b>${esc(it.page_name)}</b></label>
-        <span style="flex:1"></span><span class="muted">${it.slot_date ? fmtDateTime(it.slot_ts) : "đăng ngay"}</span></div>
+        <span style="flex:1"></span><span class="muted">${it.slot_date ? fmtPage(it.slot_ts, it.page_id) : "đăng ngay"}</span></div>
         ${pic ? `<div class="pl-pic">${pic}<i class="l">${ICO[itKind(it)]}</i><i class="r">${ICO.fb}</i></div>` : ""}
         <div class="txt">${esc(itText(it))}</div><div class="muted">${it.fb_only ? "Chỉ Facebook" : "WordPress: " + esc(it.video_title || "")}</div>
         <div class="row"><button class="primary" onclick="itApprove(${it.id}, this)">Duyệt</button><button onclick="openPreview(${it.id})">Xem, sửa</button>
@@ -495,7 +502,7 @@ function fdUsePaint() {
     delete box.dataset.vo;
     box.innerHTML = pagePicker("fd") + (fdWhat === "posts" ? `<div class="field" style="margin-top:8px"><label>Dặn thêm cho AI (không bắt buộc)</label><textarea id="fu-req" rows="2" placeholder="vd: viết giọng hài hước, thêm 1 câu hỏi ở cuối"></textarea></div>
         <div class="row">${wpSelect("fu-wp")}<label><input type="checkbox" id="fu-img" checked> AI vẽ ảnh</label>`
-      : `<div class="field" style="margin-top:8px"><label>Yêu cầu thêm cho video (không bắt buộc)</label><textarea id="fu-req" rows="2"></textarea></div>
+      : `<div class="field" style="margin-top:8px"><label>Prompt: yêu cầu thêm cho video (không bắt buộc)</label><textarea id="fu-req" rows="2"></textarea></div>
         <div class="row">${voHtml("fu")}${wpSelect("fu-wp")}`)
       + `<label><input type="checkbox" id="fu-every"> Page nào cũng nhận mọi bài</label><button class="primary" id="fu-go" onclick="fdUse(this)"></button></div>
         <div class="muted" style="margin-top:4px">Không tick thì chia lần lượt cho các Page. Mỗi bài tự vào khung giờ trống kế tiếp và dừng ở Chờ duyệt.</div>` + (fdWhat === "posts" ? "" : '<div class="muted" id="fu-price" aria-live="polite"></div>');
@@ -551,58 +558,116 @@ async function fdViaAdd() { if (await act(() => api("POST", "/api/scrape/vias", 
 async function fdViaDel(id) { if (confirm("Xoá via này cùng phiên đăng nhập của nó?") && await act(() => api("DELETE", "/api/scrape/vias/" + id), "Đã xoá.")) fdViaLoad(); }
 
 // ---------- Video ----------
-let vdTimer = null, voSet = null;
+let vdTimer = null;
 const vnd = n => Number(n).toLocaleString("vi-VN") + "đ";
-const VO = {
-  aigiare: { sec: [6, 8, 10, 15, 20, 30, 60], asp: [["9:16", "Dọc 9:16"], ["16:9", "Ngang 16:9"], ["1:1", "Vuông 1:1"], ["auto", "Như video gốc"]], res: ["720p", "1080p", "2K", "4K"] },
-  muse: { sec: [10, 15, 20, 30], asp: [["9:16", "Dọc 9:16"], ["16:9", "Ngang 16:9"], ["auto", "Như video gốc"]], res: [] } };
-const voOpts = (list, on) => list.map(x => Array.isArray(x) ? x : [x, x]).map(([v, t]) => `<option value="${v}" ${String(v) === String(on) ? "selected" : ""}>${t}</option>`).join("");
-// Cụm chọn nơi làm + số giây + độ nét + khung hình, dùng ở tab Video và ở Reel đã cào.
-function voHtml(k) {
-  return `<select id="${k}-by" aria-label="Làm bằng" onchange="voFill('${k}')"><option value="aigiare">Làm bằng aigiare</option><option value="muse">Làm bằng acc Muse</option></select>
-    <select id="${k}-sec" aria-label="Thời lượng" onchange="voPrice('${k}')"></select><select id="${k}-res" aria-label="Độ nét" onchange="voPrice('${k}')"></select><select id="${k}-asp" aria-label="Khung hình" onchange="voPrice('${k}')"></select>`;
+const voOpts = (list, on) => list.map(x => Array.isArray(x) ? x : [x, x]).map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(on) ? "selected" : ""}>${esc(t)}</option>`).join("");
+// Cụm chọn nơi làm + mô hình + số giây + độ nét + khung hình. k: "vn" tab Video, "fu" Reel đã cào,
+// "s" Cài đặt. Giây, nét, khung chỉ hiện những gì mô hình đang chọn có (máy chủ trả về).
+const VO_S = { by: "s-video_provider", md: "s-video_model", sec: "s-video_seconds", res: "s-video_resolution", asp: "s-video_aspect" };
+const voEl = (k, x) => $(k === "s" ? VO_S[x] || "s-" + x : `${k}-${x}`);
+const VO_TEXT = { sec: v => v + " giây", res: v => v === "gốc" ? "Nét gốc" : v, asp: v => ({ "9:16": "Dọc 9:16", "16:9": "Ngang 16:9", "1:1": "Vuông 1:1", auto: "Như video gốc" }[v] || v) };
+const VO_LABEL = { sec: "Thời lượng", res: "Độ nét", asp: "Khung hình" };
+const voWant = {};      // lựa chọn của người dùng, giữ lại khi đổi qua đổi lại mô hình
+const voBy = k => `<select id="${k === "s" ? VO_S.by : k + "-by"}" aria-label="Làm bằng" onchange="voFill('${k}')"><option value="aigiare">Làm bằng aigiare</option><option value="muse">Làm bằng acc Muse</option></select>`;
+const voModel = (k, v = "") => `<input type="hidden" id="${k === "s" ? VO_S.md : k + "-md"}" value="${esc(v)}"><button type="button" class="md-btn" id="${k}-mdb" onclick="voPick('${k}')">Chọn mô hình</button>`;
+const voPicks = k => ["sec", "res", "asp"].map(x => `<select id="${k === "s" ? VO_S[x] : `${k}-${x}`}" aria-label="${VO_LABEL[x]}" onchange="voWant['${k}'].${x} = this.value; voFill('${k}')"></select>`).join("");
+const voHtml = k => voBy(k) + voModel(k) + voPicks(k);
+function voStart(k, s) {
+  voEl(k, "by").value = s.video_provider; voEl(k, "md").value = s.video_model;
+  const wish = $(k === "vn" ? "vn-prompt" : "fu-req");
+  if (k !== "s" && wish && s.video_prompt) wish.placeholder = "Để trống thì dùng prompt chung: " + s.video_prompt;
+  voWant[k] = { sec: s.video_seconds, res: s.video_resolution, asp: s.video_aspect };
+  for (const x in VO_TEXT) voEl(k, x).innerHTML = voOpts([[voWant[k][x], VO_TEXT[x](voWant[k][x])]]);     // hiện mức đã lưu trong lúc chờ web trả lời
+  return voFill(k);
 }
 async function voLoad(k) {
-  try {
-    const [s, w] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/videos/wallet")]);
-    voSet = s.settings;
-    if (!$(k + "-by")) return;
-    $(k + "-by").value = w.provider;
-    voFill(k);
-  } catch (e) { toast(e.message, true); }
+  try { const d = await api("GET", "/api/settings"); if (voEl(k, "by")) await voStart(k, d.settings); }
+  catch (e) { toast(e.message, true); }
 }
-function voFill(k) {
-  const by = $(k + "-by").value, o = VO[by], pick = (id, key, d, list) => { const now = $(id).value || voSet[key]; return list.map(String).includes(String(now)) ? now : d; };
-  const sec = pick(k + "-sec", "video_seconds", 10, o.sec), asp = pick(k + "-asp", "video_aspect", "9:16", o.asp.map(x => x[0])), res = pick(k + "-res", "video_resolution", "720p", o.res);
-  $(k + "-sec").innerHTML = voOpts(o.sec.map(x => [x, x + " giây"]), sec);
-  $(k + "-asp").innerHTML = voOpts(o.asp, asp);
-  $(k + "-res").innerHTML = voOpts(o.res, res); $(k + "-res").hidden = !o.res.length;
-  voPrice(k);
+const voAsk = k => ({ seconds: voWant[k].sec, resolution: voWant[k].res, aspect: voWant[k].asp, ...(k === "fu" ? { kind: "reel" } : {}) });
+async function voFill(k) {
+  const by = voEl(k, "by"), box = voEl(k, "price"), btn = $(k + "-mdb"), paid = by.value === "aigiare";
+  btn.hidden = !paid;
+  if ($(k + "-mdf")) $(k + "-mdf").hidden = !paid;
+  const ask = new URLSearchParams({ ...voAsk(k), provider: by.value, model: voEl(k, "md").value, snap: 1 }).toString();
+  box.dataset.ask = ask; box.textContent = paid ? "Đang xem giá..." : "";
+  let q;
+  try { q = await api("GET", "/api/videos/quote?" + ask); } catch (e) { q = { error: e.message }; }
+  if (voEl(k, "by") !== by || box.dataset.ask !== ask) return;      // đã đổi lựa chọn khác
+  if (q.error) { btn.textContent = voEl(k, "md").value; box.innerHTML = `<span class="err">${esc(q.error)}</span>`; return; }
+  if (paid) btn.textContent = q.name;
+  for (const [x, list, now] of [["sec", q.choices.seconds, q.seconds], ["res", q.choices.resolutions, q.resolution], ["asp", q.choices.aspects, q.aspect]]) {
+    const el = voEl(k, x);
+    el.hidden = !list.length;       // mô hình tự quyết, không có gì để chọn
+    el.innerHTML = list.length ? voOpts(list.map(v => [v, VO_TEXT[x](v)]), now) : voOpts([voWant[k][x]]);
+  }
+  if (!paid) return;
+  const byText = new Map();       // các việc cùng giá thì gộp 1 dòng
+  for (const [kind, t] of k === "fu" ? [["reel", ""]] : [["reel", "làm lại Reel"], ["youtube", "từ link YouTube"], ["words", "từ lời mô tả"]]) {
+    const line = q.choices.kinds.includes(kind) ? voLine(q[kind]) : "mô hình này không làm được";
+    byText.set(line, [...(byText.get(line) || []), t]);
+  }
+  box.innerHTML = (q.down ? '<span class="err">Mô hình này đang bảo trì, hãy chọn mô hình khác.</span> ' : "")
+    + [...byText].map(([line, t]) => byText.size === 1 ? line : `${t.join(", ").replace(/^./, c => c.toUpperCase())}: ${line}`).join(". ") + ".";
 }
-const voValue = k => ({ provider: $(k + "-by").value, seconds: $(k + "-sec").value, aspect: $(k + "-asp").value, ...($(k + "-by").value === "aigiare" ? { resolution: $(k + "-res").value } : {}) });
+const voValue = k => {
+  const on = x => voEl(k, x).hidden ? {} : { [{ sec: "seconds", res: "resolution", asp: "aspect" }[x]]: voEl(k, x).value };
+  return { provider: voEl(k, "by").value, ...on("sec"), ...on("res"), ...on("asp"), ...(voEl(k, "by").value === "aigiare" ? { model: voEl(k, "md").value } : {}) };
+};
 const voEta = s => !s ? "" : s < 90 ? ", chờ khoảng 1 phút" : `, chờ khoảng ${Math.round(s / 60)} phút`;
-const voLine = q => q.error ? `<span class="err">${esc(q.error)}</span>` : `<b>${q.price == null ? "giá báo lúc gửi" : vnd(q.price) + "/video"}</b> (${esc(q.name)}${q.down ? ", đang bảo trì" : voEta(q.eta)})`;
-async function voPrice(k) {
-  const box = $(k + "-price"), v = voValue(k);
-  if (!box) return;
-  if (v.provider !== "aigiare") { box.innerHTML = ""; return; }
-  const ask = box.dataset.ask = JSON.stringify(v);
-  box.textContent = "Đang xem giá...";
-  let html = "";
-  try {
-    const q = await api("GET", "/api/videos/quote?" + new URLSearchParams(v));
-    html = q.error ? `<span class="err">${esc(q.error)}</span>` : "Làm lại Reel: " + voLine(q.reel) + (k === "fu" ? "" : ". Từ link YouTube hoặc lời mô tả: " + voLine(q.youtube)) + ".";
-  } catch (e) { html = `<span class="err">Chưa xem được giá: ${esc(e.message)}</span>`; }
-  if ($(k + "-price") === box && box.dataset.ask === ask) box.innerHTML = html;
+const voLine = q => q.error ? `<span class="err">${esc(q.error)}</span>` : `<b>${q.price == null ? "giá báo lúc gửi" : vnd(q.price) + "/video"}</b>${voEta(q.eta)}`;
+function voPick(k) { mdOpen({ type: "video", now: voEl(k, "md").value, ask: voAsk(k), pick: id => { voEl(k, "md").value = id; voFill(k); } }); }
+
+// ---------- Bảng chọn mô hình aigiare ----------
+let mdCtx = null, mdRows = [];
+async function mdOpen(ctx) {
+  mdCtx = ctx; mdRows = null;
+  modal(ctx.type === "image" ? "Chọn mô hình ảnh" : "Chọn mô hình video", `<div class="row" style="margin:10px 0"><input type="text" id="md-q" placeholder="Tìm theo tên, hoặc dán mã mô hình" aria-label="Tìm mô hình" style="flex:1; min-width:200px; width:auto" oninput="mdPaint()">
+      <label><input type="checkbox" id="md-down" onchange="mdPaint()"> Hiện cả mô hình đang bảo trì</label></div>
+    <div class="muted" id="md-note" aria-live="polite">Đang tải danh sách từ aigiare...</div><div class="md-list" id="md-list"></div>`);
+  $("md-q").focus();
+  let d;
+  try { d = await api("GET", "/api/aigiare/models?" + new URLSearchParams({ ...ctx.ask, type: ctx.type })); } catch (e) { d = { items: [], error: e.message }; }
+  if (mdCtx !== ctx || !$("md-list")) return;
+  mdRows = d.items.sort((a, b) => (a.price == null) - (b.price == null) || a.price - b.price || a.name.localeCompare(b.name));
+  mdCtx.error = d.error;
+  mdPaint();
+}
+const mdSpan = l => l.length > 4 && l[l.length - 1] - l[0] === l.length - 1 ? `${l[0]} đến ${l[l.length - 1]} giây` : l.join(", ") + " giây";
+function mdAbout(m) {
+  if (mdCtx.type === "image") return [m.levels.map(x => x.label + (x.price == null ? "" : " " + vnd(x.price))).join(", "), m.draw && m.edit ? "" : m.draw ? "chỉ vẽ mới" : "chỉ sửa ảnh có sẵn"];
+  return [m.seconds.length ? mdSpan(m.seconds) : "", m.resolutions.map(VO_TEXT.res).join(", "), m.aspects.filter(a => a !== "auto").slice(0, 5).join(", "),
+    !m.kinds.includes("reel") ? "không làm lại Reel được" : !m.kinds.includes("youtube") ? "chỉ làm lại Reel" : !m.kinds.includes("words") ? "cần link Reel hoặc YouTube" : ""];
+}
+function mdAt(m) {      // giá đang tính cho mức nào, chỉ ghi khi khác mức đang chọn
+  const a = m.at, w = mdCtx.ask; if (!a) return "";
+  return [a.seconds && String(a.seconds) !== String(w.seconds) ? a.seconds + " giây" : "", a.resolution !== w.resolution ? VO_TEXT.res(a.resolution) : ""].filter(Boolean).join(", ");
+}
+function mdPaint() {
+  if (!mdRows) return;
+  const q = $("md-q").value.trim(), words = q.toLowerCase().split(/\s+/).filter(Boolean), all = $("md-down").checked;
+  const rows = mdRows.filter(m => (all || !m.down || m.id === mdCtx.now) && words.every(w => `${m.id} ${m.name} ${m.group}`.toLowerCase().includes(w)));
+  const own = /^[\w.:\/-]{3,100}$/.test(q) && !mdRows.some(m => m.id === q);
+  $("md-note").innerHTML = mdCtx.error ? `<span class="err">Chưa tải được danh sách: ${esc(mdCtx.error)}.</span> Vẫn dán mã mô hình vào ô trên được.`
+    : `${rows.length} mô hình, rẻ nhất trước. ${mdCtx.type === "image" ? "Giá cho 1 ảnh." : `Giá cho 1 video ${esc(mdCtx.ask.seconds)} giây, ${esc(VO_TEXT.res(mdCtx.ask.resolution))}, không có mức đó thì lấy mức gần nhất.`}`;
+  $("md-list").innerHTML = (own ? `<button type="button" class="md-row" onclick="mdOwn(this)"><span><b>Dùng mã "${esc(q)}"</b><span class="muted">Mô hình không thấy trong danh sách, tool sẽ hỏi aigiare</span></span></button>` : "")
+    + rows.map(m => { const at = mdAt(m); return `<button type="button" class="md-row ${m.id === mdCtx.now ? "on" : ""}" data-id="${esc(m.id)}" onclick="mdTake(this.dataset.id)"><span><b>${esc(m.name)}</b>${m.down ? ' <span class="tag">đang bảo trì</span>' : ""}<span class="muted">${esc(mdAbout(m).filter(Boolean).join(" · "))}</span><span class="muted mono">${esc(m.id)}</span></span>
+      <span class="md-price">${m.price == null ? '<span class="muted">giá báo lúc gửi</span>' : `<b>${vnd(m.price)}</b>`}${at && m.price != null ? `<span class="muted">${esc(at)}</span>` : ""}</span></button>`; }).join("");
+}
+function mdTake(id) { const pick = mdCtx.pick; mdCtx = null; closePreview(); pick(id); }
+async function mdOwn(btn) {
+  const id = $("md-q").value.trim();
+  const d = await act(() => api("GET", "/api/aigiare/models?" + new URLSearchParams({ type: mdCtx.type, id })), "", btn);
+  if (d && d.items.length) mdTake(id); else if (d) toast(d.error, true);
 }
 const VD_STATE = { waiting: "Đang chờ", making: "Đang làm", done: "Xong", error: "Lỗi" };
 async function vdOpen() {
   const s = await act(() => api("GET", "/api/settings"));
   if (!s) return;
-  $("view-video").innerHTML = `<div class="vh"><h2>Video</h2><p>Dán link Reel/video Facebook hoặc YouTube, tool làm thành video mới rồi tự xếp vào lịch và chờ bạn duyệt.</p></div>
+  $("view-video").innerHTML = `<div class="vh"><h2>Video</h2><p>Dán link Reel/video Facebook hoặc YouTube, tool làm thành video mới rồi tự xếp vào lịch và chờ bạn duyệt. Link YouTube: bài WordPress viết story theo prompt của Page và transcript, caption cắt từ story.</p></div>
     <div class="card"><div class="field"><label>Link video, mỗi dòng 1 link. Làm bằng aigiare thì có thể bỏ trống và mô tả video ở ô dưới</label><textarea id="vn-links" rows="4" placeholder="https://www.facebook.com/reel/..."></textarea></div>
       ${pagePicker("vd")}<div class="muted" style="margin:4px 0 8px">Không chọn Page nào thì chỉ làm video, xong tự đưa vào lịch sau.</div>
-      <div class="field"><label>Yêu cầu thêm, hoặc mô tả video nếu không có link</label><textarea id="vn-prompt" rows="2">${esc(s.settings.video_prompt)}</textarea></div>
+      <div class="field"><label>Prompt: yêu cầu thêm, hoặc mô tả video khi không có link</label><textarea id="vn-prompt" rows="3" placeholder="vd: đổi con mèo thành con chó, bối cảnh bãi biển lúc hoàng hôn"></textarea></div>
       <div class="row">${voHtml("vn")}${wpSelect("vn-wp")}
         <label><input type="checkbox" id="vn-every"> Page nào cũng nhận mọi video</label>
         <label>Làm cùng lúc <input type="number" min="1" max="10" value="${esc(s.settings.video_parallel)}" style="width:60px" onchange="fdSave('video_parallel', this.value)"></label>
@@ -630,21 +695,26 @@ async function vdLoad() {
     if (!$("vn-list").contains(document.activeElement) || document.activeElement.tagName !== "SELECT") $("vn-list").innerHTML = !d.items.length ? '<div class="empty2">Chưa có video nào.</div>' :
       `<table class="tb"><thead><tr><th>#</th><th>Video</th><th>Page</th><th>Trạng thái</th><th></th></tr></thead><tbody>${d.items.map(v => `<tr><td>${v.id}</td>
         <td style="min-width:200px"><div class="clip">${esc(v.title || (v.kind === "text" ? v.prompt : (v.kind === "reel" ? "Reel" : "YouTube") + " " + v.source_id.slice(0, 60)))}</div>${v.url ? `<a href="${esc(v.url)}" target="_blank" rel="noopener">Video gốc</a> ` : ""}<span class="muted">${v.seconds} giây, ${v.provider === "aigiare" ? `${esc(v.resolution)}, ` : ""}${v.aspect === "auto" ? "như video gốc" : esc(v.aspect)}${v.provider === "aigiare" ? `, ${esc(v.model || "aigiare")}${v.cost ? ", " + vnd(v.cost) : ""}` : ", acc Muse"}</span></td>
-        <td>${esc(v.page_name || "chưa chọn")}</td><td><b>${VD_STATE[v.state]}</b> ${v.state === "waiting" || v.state === "making" ? `<span class="muted">${esc(v.step)}</span>` : ""}${v.state === "making" ? `<div class="bar"><div style="width:${v.progress}%"></div></div>` : ""}${v.error ? `<div class="err">${esc(v.error)}</div>` : ""}</td>
+        <td>${esc(v.page_name || "chưa chọn")}</td><td><b>${VD_STATE[v.state]}</b> ${v.state === "waiting" || v.state === "making" ? `<span class="muted">${esc(v.step.replace(/^Đang chờ: /, ""))}</span>` : ""}${v.state === "making" ? `<div class="bar"><div style="width:${v.progress}%"></div></div>` : ""}${v.error ? `<div class="err">${esc(v.error)}</div>` : ""}</td>
         <td><div class="row">${v.has_file ? `<button class="small" onclick="vdPlay(${v.id})">Xem</button>` : ""}${v.queue_id ? `<button class="small" onclick="openPreview(${v.queue_id})">Mở bài #${v.queue_id}</button>` : ""}
           ${v.state === "done" && v.has_file && !v.queue_id ? `<select aria-label="Đưa vào lịch của Page" onchange="vdSchedule(${v.id}, this.value)"><option value="">Đưa vào lịch...</option>${pagesCache.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>` : ""}
-          ${v.state !== "making" ? `<button class="small" onclick="vdRedo(${v.id}, ${v.provider === "aigiare" && !v.can_resume ? 1 : 0})">Làm lại</button>` : ""}<button class="small danger" onclick="vdDel(${v.id}, ${v.provider === "aigiare" && v.state === "making" ? 1 : 0})">Xoá</button></div></td></tr>`).join("")}</tbody></table>`;
+          ${v.can_switch ? `<button class="small" onclick="vdModel(${v.id})">Đổi mô hình</button>` : ""}${v.state !== "making" ? `<button class="small" onclick="vdRedo(${v.id}, ${v.provider === "aigiare" && !v.can_resume ? 1 : 0})">Làm lại</button>` : ""}<button class="small danger" onclick="vdDel(${v.id}, ${v.provider === "aigiare" && v.state === "making" ? 1 : 0})">Xoá</button></div></td></tr>`).join("")}</tbody></table>`;
   } catch (e) { /* tool đang mở lại */ }
   vdTimer = setTimeout(vdLoad, 6000);
 }
 function vdPlay(id) { modal("Video #" + id, `<div style="text-align:center; margin-top:10px"><video controls autoplay style="max-width:100%; max-height:70vh" src="/api/videos/${id}/file"></video></div>`); }
 async function vdSchedule(id, page) { if (page) { await act(() => api("POST", `/api/videos/${id}/schedule`, { page_id: Number(page) }), r => r.message); document.activeElement.blur(); vdLoad(); } }
 async function vdRedo(id, pay) { if ((!pay || confirm("Làm lại là đặt đơn mới, tốn thêm tiền ở aigiare. Tiếp tục?")) && await act(() => api("POST", `/api/videos/${id}/redo`, {}), r => r.message)) vdLoad(); }
+async function vdModel(id) {
+  const v = (await api("GET", "/api/videos")).items.find(x => x.id === id);
+  if (v) mdOpen({ type: "video", now: v.model_id, ask: { seconds: v.seconds, resolution: v.resolution, aspect: v.aspect, kind: v.kind === "reel" ? "reel" : "" },
+    pick: async model => { if (await act(() => api("POST", `/api/videos/${id}/model`, { model }), r => r.message)) vdLoad(); } });
+}
 async function vdDel(id, paid) { if (confirm(paid ? "Video đang làm dở. Đơn đã chạy thì tiền không lấy lại được. Vẫn xoá?" : "Xoá video này? Bài đã xếp lịch vẫn giữ.") && await act(() => api("DELETE", "/api/videos/" + id), "Đã xoá.")) vdLoad(); }
 
 // ---------- AI Agent ----------
 let agTimer = null, agLast = -1, agState = null;
-const AG_TIPS = ["Hôm nay có gì cần duyệt?", "Tạo cho mỗi Page 2 bài mới hợp định hướng, đăng ngày mai", "Page nào tuần này tốt nhất, vì sao?", "Các bài đang lỗi vì sao, sửa giúp tôi"];
+const AG_TIPS = ["Hôm nay có gì cần duyệt?", "Lên kế hoạch ngày mai cho mọi Page theo sổ tay", "Page nào tuần này tốt nhất, vì sao?", "Các bài đang lỗi vì sao, sửa giúp tôi"];
 async function agOpen() {
   $("view-agent").innerHTML = `<div class="ag-chat" ondragover="agDrag(event, true)" ondragleave="agDrag(event, false)" ondrop="agDrop(event)"><div class="ag-log" id="ag-log" aria-live="polite"></div>
       <div class="ag-tips">${AG_TIPS.map(t => `<button class="small" onclick="agTip(this)">${esc(t)}</button>`).join("")}</div>
@@ -823,13 +893,13 @@ const IMG = { aigiare: ["aigiare, trả tiền từng ảnh", "aigiare_key", "ph
   muse_api: ["Muse Image API của Meta, khoảng $0.01/ảnh", "muse_api_key", "dòng Muse Spark, phần AI viết bài", ""],
   ai: ["Gemini", "gemini_key", "dòng Gemini, phần AI viết bài", ""],
   crop: ["Chỉ cắt ảnh gốc, không dùng AI", "", "", "Không cần key. Ảnh vẽ mới cho bài AI vẫn dùng tài khoản Muse."] };
-const IMG_MODELS = { "gpt-image-2-3": "GPT Image 2", "gpt-image-2-6-flare-3": "GPT Image 2.6 Flare", "gpt-image-1k": "GPT Image 2.6 1K, chất lượng thấp" };
-function imageCardHtml() {
+function imageCardHtml(s) {
   return `<div class="card"><h3>AI làm ảnh</h3>
     <div class="grid2"><div class="field"><label for="s-image_mode">Làm ảnh bằng</label>
         <select id="s-image_mode" onchange="imgSync()">${voOpts(Object.entries(IMG).map(([k, v]) => [k, v[0]]))}</select></div>
-      <div class="field" id="img-model"><label for="s-image_aigiare_model">Model aigiare</label>
-        <select id="s-image_aigiare_model">${voOpts(Object.entries(IMG_MODELS))}</select></div></div>
+      <div class="field" id="img-model"><label>Mô hình aigiare</label><input type="hidden" id="s-image_aigiare_model" value="${esc(s.image_aigiare_model)}"><button type="button" class="md-btn" id="img-mdb" onclick="imgPick()">Chọn mô hình</button>
+        <span id="img-level"><select id="s-image_aigiare_level" aria-label="Mức ảnh" onchange="imgPrice()">${voOpts([[s.image_aigiare_level, s.image_aigiare_level]])}</select></span>
+        <div class="muted" id="img-price" aria-live="polite"></div></div></div>
     <p id="img-key" class="muted" aria-live="polite"></p>
     <button class="primary" onclick="saveSettings()">Lưu cài đặt</button></div>`;
 }
@@ -843,13 +913,25 @@ function imgSync() {
 }
 function imgKey(key) { const el = $("s-" + key); el.scrollIntoView({ block: "center" }); el.focus(); }
 document.addEventListener("input", e => { if (/^s-(aigiare|gemini|muse_api)_key$/.test(e.target.id)) imgSync(); });
-async function imgPrices() {
-  try {
-    for (const m of (await api("GET", "/api/images/models")).items) {
-      const o = document.querySelector(`#s-image_aigiare_model option[value="${m.id}"]`);
-      if (o) o.textContent = IMG_MODELS[m.id] + (m.price == null ? "" : `, ${vnd(m.price)}/ảnh`) + (m.down ? " (đang bảo trì)" : "");
-    }
-  } catch (e) { /* không tra được giá thì chỉ hiện tên */ }
+let imgCard = null;
+function imgPick() { mdOpen({ type: "image", now: $("s-image_aigiare_model").value, ask: {}, pick: id => { $("s-image_aigiare_model").value = id; imgFill(); } }); }
+async function imgFill() {
+  const id = $("s-image_aigiare_model").value; let d;
+  imgCard = null; $("img-mdb").textContent = id; $("img-price").textContent = "Đang xem giá...";
+  try { d = await api("GET", "/api/aigiare/models?" + new URLSearchParams({ type: "image", id })); } catch (e) { d = { items: [], error: e.message }; }
+  if (!$("img-mdb") || $("s-image_aigiare_model").value !== id) return;
+  imgCard = d.items[0];
+  const level = $("s-image_aigiare_level");
+  $("img-level").hidden = !imgCard || !imgCard.levels.length;
+  if (!imgCard) { $("img-price").innerHTML = `<span class="err">${esc(d.error)}</span>`; return; }
+  $("img-mdb").textContent = imgCard.name;
+  level.innerHTML = imgCard.levels.length ? voOpts(imgCard.levels.map(x => [x.id, x.label]), level.value) : '<option value=""></option>';
+  imgPrice();
+}
+function imgPrice() {
+  const m = imgCard, x = m.levels.find(l => l.id === $("s-image_aigiare_level").value) || m;
+  $("img-price").innerHTML = (m.down ? '<span class="err">Đang bảo trì, tạm thời dùng tài khoản Muse. Hãy chọn mô hình khác.</span> ' : "") + `<b>${x.price == null ? "Giá báo lúc gửi" : vnd(x.price) + "/ảnh"}</b>.`
+    + (m.edit ? "" : " Chỉ vẽ ảnh mới, còn ảnh có sẵn thì dùng tài khoản Muse.") + (m.draw ? "" : " Chỉ sửa ảnh có sẵn, còn vẽ mới thì dùng tài khoản Muse.");
 }
 // ---------- Cập nhật tool từ GitHub ----------
 function updateCardHtml() {
@@ -889,9 +971,14 @@ function extraSettingsHtml(s) {
     <p class="muted">aigiare.top là web làm video và ảnh, trả tiền từng lần làm. Đăng ký, nạp tiền rồi tạo key ở mục API của web, dán vào đây. Key chỉ lưu trong máy này và chỉ gửi tới aigiare.top.</p>
     <div class="grid2"><div class="field"><label>Key aigiare</label><input type="password" id="s-aigiare_key" class="mono" autocomplete="off"></div>
       <div class="field"><label>Tiêu tối đa mỗi ngày, cả video và ảnh (đồng)</label><input type="text" inputmode="numeric" id="s-video_daily_limit" placeholder="20000"><div class="muted">Chạm mức này thì tool dừng, sang ngày mới tự làm tiếp. Điền 0 là không tiêu đồng nào.</div></div>
-      <div class="field"><label>Mặc định làm bằng</label><select id="s-video_provider"><option value="auto">Có key thì dùng aigiare, chưa có thì acc Muse</option><option value="aigiare">aigiare</option><option value="muse">acc Muse</option></select></div>
-      <div class="field"><label>Mặc định mỗi video</label><div class="row"><select id="s-video_seconds" aria-label="Thời lượng">${voOpts(VO.aigiare.sec.map(x => [x, x + " giây"]), s.video_seconds)}</select><select id="s-video_resolution" aria-label="Độ nét">${voOpts(VO.aigiare.res, s.video_resolution)}</select><select id="s-video_aspect" aria-label="Khung hình">${voOpts(VO.aigiare.asp, s.video_aspect)}</select></div>
-        <div class="muted">Ở tab Video vẫn đổi được cho từng lần làm.</div></div></div>
+      <div class="field"><label for="s-video_provider">Nơi làm video</label>${voBy("s")}</div>
+      <div class="field" id="s-mdf"><label>Mô hình aigiare</label>${voModel("s", s.video_model)}</div>
+      <div class="field"><label>Mỗi video</label><div class="row">${voPicks("s")}</div>
+        <div class="muted" id="s-price" aria-live="polite"></div><div class="muted">Chỉ hiện những mức nơi làm đang chọn có. Ở tab Video vẫn đổi được cho từng lần làm.</div></div></div>
+    <div class="field"><label for="s-video_prompt">Prompt chung cho mọi video (không bắt buộc)</label><textarea id="s-video_prompt" rows="2" placeholder="vd: phong cách hoạt hình, màu ấm, không có chữ trên hình"></textarea>
+      <div class="muted">Lần nào bạn ghi yêu cầu riêng lúc làm video thì theo yêu cầu riêng đó.</div></div>
+    <div class="field"><label for="s-video_base_prompt">Prompt gốc khi làm lại Reel</label><textarea id="s-video_base_prompt" rows="4"></textarea>
+      <div class="muted">Để trống thì dùng prompt đang hiện mờ.</div></div>
     <button onclick="agTestKey(this)">Lưu và kiểm tra ví</button> <button class="primary" onclick="saveSettings()">Lưu cài đặt</button> <span id="ag-key-result" class="muted" aria-live="polite"></span></div>`;
 }
 async function agTestKey(btn) {

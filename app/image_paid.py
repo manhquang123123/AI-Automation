@@ -2,7 +2,8 @@
 
 Chung key, ví, sổ tiền và hạn mức mỗi ngày với phần làm video. Khác video ở chỗ
 gọi xong mới trả về (khoảng 1 phút), không xếp hàng. Lỗi gì cũng chỉ báo lại,
-nơi gọi tự chuyển sang cách làm ảnh khác."""
+nơi gọi tự chuyển sang cách làm ảnh khác. Mô hình nào cũng được, cách gọi do
+aigiare_models đọc từ khai báo của mô hình."""
 
 import io
 import time
@@ -11,18 +12,10 @@ import uuid
 import requests
 
 import aigiare
+import aigiare_models
 import webapp_db as db
 from aigiare import Refused, Unsure, Wait
 
-# aspect: khung dọc gần 4:5 nhất mà model có, sau đó tool cắt về đúng 4:5.
-MODELS = {
-    "gpt-image-2-3": {"name": "GPT Image 2", "server": "sv49", "aspect": "3:4", "extra": {}},
-    "gpt-image-2-6-flare-3": {"name": "GPT Image 2.6 Flare", "server": "sv49", "aspect": "3:4", "extra": {}},
-    "gpt-image-1k": {"name": "GPT Image 2.6 1K, chất lượng thấp", "server": "sv54", "aspect": "2:3",
-                     "extra": {"quality": "low"}, "price_label": "Thấp"},
-}
-DEFAULT_MODEL = "gpt-image-2-3"
-PROMPT_MAX = 4000
 RESEND_SECONDS = 90
 MAX_WAIT_SECONDS = 360
 POLL_SECONDS = 5
@@ -33,20 +26,25 @@ def check_settings(data):
     """Lỗi của các mục cài đặt ảnh sắp lưu | None."""
     if "image_mode" in data and data["image_mode"] not in ("aigiare", "muse2api", "muse_api", "ai", "crop"):
         return "cách làm ảnh phải là một trong: aigiare, muse2api, muse_api, ai, crop"
-    if "image_aigiare_model" in data and data["image_aigiare_model"] not in MODELS:
-        return "model ảnh aigiare phải là một trong: " + ", ".join(MODELS)
+    now = db.get_all_settings()
+    new = {k: str(data[k]).strip() for k in ("image_aigiare_model", "image_aigiare_level")
+           if k in data and str(data[k]).strip() != now[k]}
+    data.update(new)
+    if new:
+        both = {**now, **new}
+        try:
+            card = aigiare_models.image_card(aigiare_models.get(both["image_aigiare_model"]))
+        except ValueError as e:
+            return str(e)
+        except (Wait, Unsure):
+            return None             # web đang chết: cứ lưu, lúc làm ảnh sẽ kiểm tra lại
+        if card is None:
+            return f"tool không làm ảnh được bằng mô hình {both['image_aigiare_model']}"
+        if both["image_aigiare_level"] not in ("", *(x["id"] for x in card["levels"])):
+            if "image_aigiare_level" in new and new["image_aigiare_level"]:
+                return "mức ảnh phải là một trong: " + ", ".join(x["id"] for x in card["levels"])
+            data["image_aigiare_level"] = ""    # đổi mô hình: mức cũ không còn nghĩa
     return None
-
-
-def models():
-    """Các model chọn được kèm giá 1 ảnh (None nếu chưa tra được). Không tốn tiền."""
-    out = []
-    for mid, m in MODELS.items():
-        data = aigiare._model(mid)
-        items = ((data or {}).get("pricing") or {}).get("items") or []
-        price = next((i.get("price") for i in items if m.get("price_label") in (None, i.get("label"))), None)
-        out.append({"id": mid, "name": m["name"], "price": aigiare._money(price), "down": aigiare._down(data)})
-    return out
 
 
 def make(prompt, image=None):
@@ -55,22 +53,20 @@ def make(prompt, image=None):
         return None, "chưa điền key aigiare"
     try:
         return _make(prompt, image), None
-    except (Wait, Refused, Unsure, RuntimeError, OSError) as e:     # RequestException là OSError
+    except (Wait, Refused, Unsure, ValueError, RuntimeError, OSError) as e:     # RequestException là OSError
         db.add_log("warn", f"Chưa làm được ảnh bằng aigiare, chuyển cách khác: {str(e)[:250]}")
         return None, str(e)[:250]
 
 
 def _make(prompt, image):
-    mid = db.get_all_settings()["image_aigiare_model"]
-    if mid not in MODELS:
-        mid = DEFAULT_MODEL
-    m = MODELS[mid]
-    if aigiare._down(aigiare._model(mid)):
-        raise Wait(f"{m['name']} đang bảo trì")
-    body = {"model": mid, "server_id": m["server"], "strict": True, "prompt": prompt[:PROMPT_MAX],
-            "aspect_ratio": m["aspect"], **m["extra"]}
-    if image:
-        body["image_urls"] = [aigiare.upload_file(io.BytesIO(image), ".jpg", "image/jpeg")]
+    s = db.get_all_settings()
+    m = aigiare_models.get(s["image_aigiare_model"])
+    if aigiare.down(m):
+        raise Wait(f"{aigiare_models.name(m)} đang bảo trì")
+    ask = (m, bool(image), s["image_aigiare_level"], prompt)
+    if not aigiare_models.image_can(m)["edit" if image else "draw"]:
+        raise ValueError(f"{aigiare_models.name(m)} không {'sửa ảnh có sẵn' if image else 'vẽ ảnh mới'} được")
+    body = aigiare_models.image_body(*ask, [aigiare.upload_file(io.BytesIO(image), ".jpg", "image/jpeg")] if image else ())
     idem, order = _place(body)
     return _fetch(_follow(idem, order))
 

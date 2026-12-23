@@ -612,6 +612,7 @@
   <section id="view-sheet" hidden></section>
   <section id="view-addpage" hidden></section>
   <section id="view-agent" hidden></section>
+  <section id="view-plan" hidden></section>
   <section id="view-approve" hidden></section>
   <section id="view-find" hidden></section>
   <section id="view-video" hidden></section>
@@ -774,6 +775,7 @@
   </div>
 </div>
 <script src="/extra.js"></script>
+<script src="/plan.js"></script>
 <script src="/muse.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -805,7 +807,10 @@ function wpDomainOptions(selectedId) {
   }
   return opts;
 }
-let usTz = "America/New_York";
+// Múi giờ chung ở Cài đặt. usTz/usNow là của màn hình đang mở: mở 1 Page có múi
+// giờ riêng thì theo Page đó.
+let baseTz = "America/New_York", baseNow = null;
+let usTz = baseTz;
 let usNow = null;
 let currentView = "dash";      // dash | sheet | addpage | settings | logs | muse
 let activePageId = null;       // id Page đang mở bảng
@@ -847,7 +852,38 @@ async function api(method, path, body) {
 // (múi giờ của máy người dùng, lưu bằng tên thật như Asia/Saigon)
 const US_ZONES = { "America/New_York": "miền Đông", "America/Chicago": "miền Trung",
   "America/Denver": "miền Núi", "America/Los_Angeles": "miền Tây" };
-function tzLabel() { return US_ZONES[usTz] ? "giờ Mỹ" : "giờ hiện tại"; }
+function tzLabel(tz = usTz) {
+  return US_ZONES[tz] ? "giờ Mỹ" : tz === localZone() ? "giờ hiện tại" : "giờ " + tz.split("/").pop().replace(/_/g, " ");
+}
+const PAGE_ZONES = [["America/New_York", "Mỹ, miền Đông"], ["America/Chicago", "Mỹ, miền Trung"], ["America/Denver", "Mỹ, miền Núi"], ["America/Los_Angeles", "Mỹ, miền Tây"],
+  ["America/Toronto", "Canada"], ["America/Mexico_City", "Mexico"], ["America/Sao_Paulo", "Brazil"], ["America/Argentina/Buenos_Aires", "Argentina"], ["America/Bogota", "Colombia"],
+  ["Europe/Paris", "Pháp"], ["Europe/London", "Anh"], ["Europe/Berlin", "Đức"], ["Europe/Madrid", "Tây Ban Nha"], ["Europe/Rome", "Ý"], ["Europe/Lisbon", "Bồ Đào Nha"], ["Europe/Brussels", "Bỉ"],
+  ["Europe/Amsterdam", "Hà Lan"], ["Europe/Zurich", "Thuỵ Sĩ"], ["Europe/Warsaw", "Ba Lan"], ["Europe/Stockholm", "Thuỵ Điển"], ["Australia/Sydney", "Úc"], ["Pacific/Auckland", "New Zealand"],
+  ["Asia/Tokyo", "Nhật"], ["Asia/Seoul", "Hàn Quốc"], ["Asia/Taipei", "Đài Loan"], ["Asia/Bangkok", "Thái Lan"], ["Asia/Manila", "Philippines"], ["Asia/Jakarta", "Indonesia"],
+  ["Asia/Kolkata", "Ấn Độ"], ["Asia/Dubai", "UAE"], ["Asia/Ho_Chi_Minh", "Việt Nam"]];
+function pageTzOptions(cur) {
+  const rows = PAGE_ZONES.map(([z, name]) => [z, `${name} (${utcOffsetLabel(z)})`]);
+  if (cur && !PAGE_ZONES.some(([z]) => z === cur)) rows.push([cur, `${cur} (${utcOffsetLabel(cur)})`]);
+  return `<option value="">Theo Cài đặt (${tzLabel(baseTz)})</option>` + rows.map(([z, t]) => `<option value="${esc(z)}" ${z === cur ? "selected" : ""}>${esc(t)}</option>`).join("");
+}
+function clockIn(tz) {                     // {date, time} lúc này theo 1 múi giờ
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+function pageTz(id) { return (pageById(id) || {}).tz || baseTz; }
+function useTz(tz) {
+  usTz = tz;
+  usNow = tz === baseTz ? baseNow : { ...baseNow, ...clockIn(tz), tz };
+  initFmt(); tickClocks();
+}
+// Giờ của 1 bài theo múi giờ Page của nó, dùng ở màn hình có nhiều Page
+function fmtPage(ts, pageId) {
+  const tz = pageTz(pageId);
+  if (!ts || tz === usTz) return fmtDateTime(ts);
+  return new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit", hour12: false, timeZone: tz })
+    .format(new Date(ts * 1000)) + ` (${tzLabel(tz)})`;
+}
 function localZone() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { return ""; }
 }
@@ -909,8 +945,8 @@ async function loadWorker() {
     workerCache = w;
     $("worker-current").title = $("worker-current").textContent;   // rê chuột xem đủ
     renderNowCard();
-    usNow = d.us_now;
-    tickClocks();
+    baseNow = d.us_now; baseTz = d.us_now.tz || baseTz;
+    useTz(currentView === "sheet" ? pageTz(activePageId) : baseTz);
     if (w.import_error) toast("Thiếu file pipeline: " + w.import_error, true);
   } catch (e) { /* server chưa sẵn sàng */ }
 }
@@ -976,8 +1012,8 @@ function tickClocks() {
   const vn = new Date().toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit",
     day: "2-digit", month: "2-digit" });
   if (!usNow) { $("clocks").textContent = `Giờ máy: ${vn}`; return; }
-  if (US_ZONES[usTz]) {
-    $("clocks").textContent = `Giờ Mỹ: ${usNow.date} ${usNow.time} · Giờ máy: ${vn}`;
+  if (US_ZONES[usTz] || usTz !== localZone()) {
+    $("clocks").textContent = `${tzLabel().replace("g", "G")}: ${usNow.date} ${usNow.time} · Giờ máy: ${vn}`;
     return;
   }
   // đang lên lịch theo giờ hiện tại: vẫn kèm giờ Mỹ để đối chiếu
@@ -1103,6 +1139,7 @@ function showView(view, pageId) {
   if (pageId) activePageId = pageId;
   if (view === "sheet" && !activePageId && pagesCache.length)
     activePageId = pagesCache[0].id;
+  useTz(view === "sheet" ? pageTz(activePageId) : baseTz);
   editingRow = null;
   document.body.classList.toggle("slim", !["dash", "sheet", "addpage"].includes(view));
   ["dash","sheet","addpage","settings","logs","muse", ...EXTRA_VIEWS].forEach(v => {
@@ -1213,10 +1250,10 @@ async function loadDashboard() {
           <span class="badge st-done">Xong ${c.done}</span>
           ${c.error ? `<span class="badge st-error">Lỗi ${c.error}</span>` : ""}
         </div>
-        <div class="muted" style="margin-top:8px">Hôm nay (${tzLabel()}): ${p.today_done}/${p.today_total} bài xong</div>
+        <div class="muted" style="margin-top:8px">Hôm nay (${tzLabel(pageTz(p.id))}): ${p.today_done}/${p.today_total} bài xong</div>
         <div class="progress" style="margin-top:4px"><div style="width:${pct}%"></div></div>
         <div class="muted" style="margin-top:6px">${p.next_slot
-          ? "Bài tới: " + fmtDateTime(p.next_slot) + ` (${tzLabel()})`
+          ? "Bài tới: " + fmtPage(p.next_slot, p.id) + (pageTz(p.id) === baseTz ? ` (${tzLabel()})` : "")
           : "Không còn bài hẹn phía trước"}</div>
       </div>`; }).join("")}
   </div>`}
@@ -1390,7 +1427,7 @@ function linkBtn(url, label) {
 function slotCell(it) {
   if ((it.slot_time || "").toLowerCase() === "now" || !it.slot_date)
     return `<b class="when">Đăng ngay</b>`;
-  return `<b class="when">${fmtDateTime(it.slot_ts)}</b>
+  return `<b class="when">${fmtPage(it.slot_ts, it.page_id)}</b>
     <div class="muted">mốc ${esc(it.slot_time)} ${esc(it.slot_date)}</div>`;
 }
 // Đếm từ ngay khi dán/gõ (caption + bài WP của Thêm bài tuỳ chỉnh).
@@ -1720,7 +1757,7 @@ async function loadSheet() {
           </select></div>
       </div>
       <div class="ns-wrap">
-        <div class="field note-field"><label>Ghi chú (đồng bộ theo Page)</label>
+        <div class="field note-field"><label>Ghi chú cho bạn (AI không đọc)</label>
           <textarea id="cfg-note" rows="2">${esc(p.note || "")}</textarea></div>
         <div class="pstat" id="pstat-box">
           <div class="pstat-head"><b>Trạng thái Page</b><span class="muted" id="pstat-time">đang tải…</span>
@@ -1731,13 +1768,14 @@ async function loadSheet() {
         </div>
       </div>
     </div>
-    <div class="cfg-grid" style="grid-template-columns:2fr 1fr 1fr">
-      <div class="field"><label>Định hướng nội dung cho AI (chủ đề, giọng văn, điều cần tránh)</label>
-        <textarea id="cfg-content_focus" rows="2" placeholder="vd: mẹo làm vườn cho người lớn tuổi, giọng ấm áp, không nói chính trị">${esc(p.content_focus || "")}</textarea></div>
-      <div class="field"><label>Ngôn ngữ bài viết</label>
-        <input type="text" id="cfg-language" value="${esc(p.language || "")}" placeholder="vd: tiếng Anh"></div>
+    <div class="cfg-grid" style="grid-template-columns:2fr 1fr 1fr; align-items:start">
+      <div class="field"><label>Sổ tay của Page: AI đọc khi viết bài và lên kế hoạch</label>
+        <textarea id="cfg-content_focus" rows="5" maxlength="4000" placeholder="${esc(KH_HINT)}">${esc(p.content_focus || "")}</textarea></div>
+      <div class="field"><label title="Bài viết, story, tin, caption, bình luận và lời nói trong video đều theo ngôn ngữ này">Ngôn ngữ bài viết</label>
+        <input type="text" id="cfg-language" value="${esc(p.language || "")}" placeholder="vd: tiếng Pháp"></div>
       <div class="field"><label>Duyệt bài</label>
-        <label style="margin-top:6px"><input type="checkbox" id="cfg-auto_approve" ${p.auto_approve ? "checked" : ""}> Tự đăng, không cần duyệt</label></div>
+        <label style="margin-top:6px"><input type="checkbox" id="cfg-auto_approve" ${p.auto_approve ? "checked" : ""}> Tự đăng, không cần duyệt</label>
+        <label style="margin-top:10px">Múi giờ của Page</label><select id="cfg-tz">${pageTzOptions(p.tz)}</select></div>
     </div>
     <div class="row"><span class="muted" id="test-result"></span></div>
     <details class="perm-box" id="prompt-box-${p.id}" ontoggle="onPromptToggle(${p.id})">
@@ -2249,6 +2287,9 @@ async function savePageCfg(id) {
     body.content_focus = $("cfg-content_focus").value;
     body.language = $("cfg-language").value;
     body.auto_approve = $("cfg-auto_approve").checked ? 1 : 0;
+    body.tz = $("cfg-tz").value;
+    if (body.tz !== ((pageById(id) || {}).tz || "") && !confirm(
+        "Đổi múi giờ của Page? Bài đã hẹn giữ nguyên thời điểm đăng. Lịch mẫu (vd 08:00) từ giờ hiểu theo múi giờ mới.")) return false;
     const modeEl = $("cfg-prompt-mode");
     if (modeEl) body.prompt_mode = modeEl.value;
     const capEl = $("cfg-news-caption");
@@ -2267,6 +2308,7 @@ async function savePageCfg(id) {
     }
     await api("PUT", "/api/pages/" + id, body);
     await refreshPages();
+    if (currentView === "sheet") useTz(pageTz(activePageId));
     // Kiểm tra backend có nhận thật chế độ mới không: tool chưa khởi
     // động lại thì backend cũ vẫn trả 200 nhưng lặng lẽ bỏ trường
     // mới — nhìn thì như đã lưu, F5 lại về Story. Báo rõ để khỏi
@@ -5539,8 +5581,8 @@ function toggleTheme() {
 // ---------- Cài đặt ----------
 const SETTING_IDS = ["wp_site","wp_user","wp_app_password","wp_status",
   "wp_proxy","wp_proxy_protocol","ai_provider",...PROV_IDS,"image_mode",
-  "image_aigiare_model","transcript_proxy","tg_bot_token","tg_chat_id","report_time",
-  "aigiare_key","video_daily_limit","video_provider","video_seconds","video_resolution","video_aspect",
+  "image_aigiare_model","image_aigiare_level","transcript_proxy","tg_bot_token","tg_chat_id","report_time",
+  "aigiare_key","video_daily_limit","video_provider","video_model","video_seconds","video_resolution","video_aspect","video_prompt","video_base_prompt",
   "us_tz","slot_jitter_minutes","add_grace_seconds","composite_wait_seconds","story_max_words","story_parts",
   "s3_endpoint","s3_bucket","s3_access_key","s3_secret_key","s3_region"];
 const SETTING_CHECKS = ["fb_post_photo", "image_meta_on", "worker_autostart", "s3_enabled", "approval_on", "tg_enabled", "report_on"];
@@ -5588,7 +5630,7 @@ async function loadSettings() {
     <button class="primary" onclick="saveSettings()">Lưu cài đặt</button>
   </div>
   ${extraSettingsHtml(d.settings)}
-  ${imageCardHtml()}
+  ${imageCardHtml(d.settings)}
   <div class="card">
     <h3>Chung</h3>
     <div class="grid2">
@@ -5657,13 +5699,14 @@ async function loadSettings() {
   SETTING_IDS.forEach(k => {
     const el = $("s-" + k);
     if (!el) return;
-    el.value = (el.tagName === "SELECT" || !stored) ? (d.settings[k] || "")
+    el.value = (el.tagName === "SELECT" || el.type === "hidden" || !stored) ? (d.settings[k] || "")
       : (stored[k] ?? "");
     if (el.placeholder === "Model" && d.settings[k]) el.placeholder = "Mặc định: " + d.settings[k];
   });
   SETTING_CHECKS.forEach(k => { $("s-" + k).checked = d.settings[k] === "1"; });
   $("s-report_time").value = d.settings.report_time;
-  provSync(); imgSync(); imgPrices();
+  $("s-video_base_prompt").placeholder = d.base_prompt || "";
+  provSync(); imgSync(); imgFill(); voStart("s", d.settings);
   wpDomainsDraft = parseWpDomains(d.settings.wp_domains);
   renderWpDomains();
   syncThemeToggle();
@@ -5671,15 +5714,15 @@ async function loadSettings() {
 async function saveSettings() {
   const body = {};
   SETTING_IDS.forEach(k => body[k] = $("s-" + k).value);
-  if (body.us_tz && body.us_tz !== usTz && !(usNow && usNow.retime)) {
+  if (body.us_tz && body.us_tz !== baseTz && !(baseNow && baseNow.retime)) {
     toast("Chưa đổi được múi giờ: tool đang chạy là bản cũ. Hãy tắt hẳn tool, mở lại rồi bấm Ctrl+F5.", true);
     return false;
   }
-  if (body.us_tz && body.us_tz !== usTz && !confirm(
-      `ĐỔI MÚI GIỜ: ${usTz} → ${body.us_tz}\n\n`
+  if (body.us_tz && body.us_tz !== baseTz && !confirm(
+      `ĐỔI MÚI GIỜ: ${baseTz} → ${body.us_tz}\n\n`
       + "• Bài đã lên lịch: giữ nguyên thời điểm đăng, chỉ đổi cách hiển thị ngày giờ.\n"
       + '• "Lịch mẫu" của các Page (vd 08:00, 10:00) KHÔNG tự quy đổi: từ giờ được hiểu theo múi giờ mới. '
-      + "Hãy kiểm tra lại lịch mẫu từng Page.\n\nTiếp tục lưu?")) return false;
+      + "Hãy kiểm tra lại lịch mẫu từng Page.\n• Page đã chọn múi giờ riêng thì không đổi.\n\nTiếp tục lưu?")) return false;
   SETTING_CHECKS.forEach(k => { body[k] = $("s-" + k).checked ? "1" : "0"; });
   // Chỉ gửi wp_domains khi form domain đang hiển thị — không thì lần
   // lưu từ chỗ khác sẽ vô tình xóa sạch danh sách domain.
@@ -5690,8 +5733,8 @@ async function saveSettings() {
     imgMetaOn = body.image_meta_on === "1"; syncImgMeta();
     wpDomainsCache = null; // để tab Page load lại danh sách domain mới
     const d = await api("GET", "/api/now");
-    if (d.us_now.tz !== usTz) schedDay = "";   // đổi múi giờ: chọn lại "Hôm nay"
-    usTz = d.us_now.tz; usNow = d.us_now; initFmt(); tickClocks();
+    if (d.us_now.tz !== baseTz) schedDay = "";   // đổi múi giờ: chọn lại "Hôm nay"
+    baseTz = d.us_now.tz; baseNow = d.us_now; useTz(baseTz);
     return true;
   } catch (e) { toast(e.message, true); return false; }
 }
@@ -5841,9 +5884,9 @@ async function clearLogs() {
 (async function init() {
   try {
     const d = await api("GET", "/api/now");
-    usTz = d.us_now.tz; usNow = d.us_now;
+    baseTz = d.us_now.tz; baseNow = d.us_now;
   } catch (e) { /* kệ */ }
-  initFmt();
+  useTz(baseTz);
   try { await refreshPages(); } catch (e) { /* vẫn vẽ Tổng quan bên dưới */ }
   // Hiện Tổng quan NGAY. Worker/đồng bộ tải nền: /api/sync đọc heartbeat
   // qua mạng S3 (chờ tới 10s nếu chậm) — không được chặn việc vẽ trang.
@@ -5858,6 +5901,7 @@ async function clearLogs() {
     if (currentView === "dash") loadDashboard();
     if (currentView === "sheet") { if (pgTab === "plan") plRefresh(); else if (!sheetBusy()) loadSheet(); }
     if (currentView === "approve") { if (!$("pv-modal")) apLoad(); } else refreshWait();
+    if (currentView === "plan" && khTab === "list") khLoad();
     if (currentView === "logs") loadLogs(false);
   }, 15000);
 })();

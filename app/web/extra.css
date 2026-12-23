@@ -153,6 +153,28 @@ table.tb td.num, table.tb th.num { text-align: right; font-variant-numeric: tabu
 .stick { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); margin: 0 -16px -14px; padding: 11px 16px;
   border-radius: 0 0 14px 14px; }
 
+/* Kế hoạch */
+#view-plan { max-width: 1200px; }
+.kh-form #kh-wish { flex: 1; width: auto; min-width: 220px; }
+.kh-form select { max-width: 240px; }
+.kh-run { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: var(--work-bg); border: 1px solid var(--work-line); }
+.kh-all { position: sticky; top: calc(var(--hdr, 48px) + 6px); z-index: 5; margin-bottom: 12px; padding: 10px 14px; border-radius: 12px; background: var(--wait-bg); border: 1px solid var(--wait-line); }
+.kh-page .kh-note { margin: 6px 0 0; white-space: pre-wrap; }
+.kh-page .err { margin-top: 6px; }
+.kh-it { display: grid; grid-template-columns: 82px minmax(0, 1fr) auto; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); margin-top: 10px; }
+.kh-it + .kh-it { margin-top: 0; }
+.kh-when b { display: block; font-size: 17px; font-variant-numeric: tabular-nums; } .kh-when span { font-size: 12px; color: var(--sub); }
+.kh-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; word-break: break-word; }
+.kh-why { color: var(--teal); }
+.kh-act { display: flex; gap: 6px; align-items: flex-start; }
+.kh-pg { border-top: 1px solid var(--line); padding: 9px 0; }
+.kh-pg summary { cursor: pointer; display: flex; gap: 10px; align-items: baseline; }
+.kh-pg summary::before { content: "▸"; color: var(--sub); } .kh-pg[open] summary::before { content: "▾"; }
+.kh-pg summary b { flex: none; } .kh-pg summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kh-pg .field { margin-top: 8px; }
+.kh-grp textarea { width: 100%; }
+@media (max-width: 760px) { .kh-it { grid-template-columns: 62px minmax(0, 1fr); } .kh-act { grid-column: 2; } .kh-all { position: static; } }
+
 /* AI Agent */
 #view-agent:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; height: calc(100vh - var(--hdr, 48px) - 28px); }
 main:has(#view-agent:not([hidden])) { padding-bottom: 0; }
@@ -225,3 +247,13 @@ td .mu-log { max-width: 420px; }
 .mu-file img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 8px; background: var(--fb-bg); cursor: pointer; display: block; margin-bottom: 6px; }
 .mu-file img.none { font-size: 0; }
 .mu-file label { margin: 0; }
+
+/* Bảng chọn mô hình aigiare */
+.md-btn { max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.md-btn::after { content: " ▾"; color: var(--sub); }
+.md-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-height: 65vh; overflow-y: auto; }
+.md-row { display: flex; justify-content: space-between; gap: 14px; width: 100%; padding: 9px 12px; text-align: left; font-weight: normal; white-space: normal; }
+.md-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.md-row .muted { display: block; font-size: 12px; margin-top: 2px; }
+.md-row.on { outline: 2px solid var(--blue, #1877f2); outline-offset: -2px; }
+.md-price { flex: none; text-align: right; max-width: 40%; }

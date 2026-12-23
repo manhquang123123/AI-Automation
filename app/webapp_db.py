@@ -441,7 +441,17 @@ def init_db():
                         # ngữ AI viết cho Page này.
                         "auto_approve": "INTEGER NOT NULL DEFAULT 0",
                         "content_focus": "TEXT NOT NULL DEFAULT ''",
-                        "language": "TEXT NOT NULL DEFAULT 'English'"}),
+                        "language": "TEXT NOT NULL DEFAULT 'English'",
+                        # content_focus là SỔ TAY của Page (người dùng viết),
+                        # learned là phần AI tự ghi thêm. plan_mode: '' = theo
+                        # nhóm, ask = lên kế hoạch rồi chờ duyệt, auto = tự
+                        # làm luôn, off = tắt. tz: '' = múi giờ ở Cài đặt.
+                        "learned": "TEXT NOT NULL DEFAULT ''",
+                        "plan_mode": "TEXT NOT NULL DEFAULT ''",
+                        "tz": "TEXT NOT NULL DEFAULT ''"}),
+                    ("page_group", {
+                        "notebook": "TEXT NOT NULL DEFAULT ''",
+                        "plan_mode": "TEXT NOT NULL DEFAULT 'ask'"}),
                     ("queue", {
                         # Duyệt bài: '' = chưa xét, 'wait' = chờ duyệt (worker
                         # không đụng tới), 'ok' = đã duyệt.
@@ -473,6 +483,9 @@ def init_db():
                     if col not in existing:
                         conn.execute(
                             f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+                if table == "page_group" and "plan_mode" not in existing:
+                    conn.execute("UPDATE page_group SET plan_mode = 'off' WHERE name LIKE '%dừng%'"
+                                 " OR name LIKE '%DỪNG%'")
             # Tạo sau khi đã đủ cột. idx_queue_counts chứa mọi cột mà
             # queue_counts cần, nên đếm bài không phải đọc nội dung bài.
             conn.execute("CREATE INDEX IF NOT EXISTS idx_queue_counts ON queue"
@@ -494,6 +507,15 @@ def init_db():
                          " OR (key = 'aigiare_key' AND TRIM(value) <> ''))))")
             conn.execute("INSERT OR IGNORE INTO settings (key, value)"
                          " VALUES ('image_aigiare_moved', '1')")
+            # Nơi làm video không còn "auto": chốt đúng nơi máy này đang dùng.
+            conn.execute("UPDATE settings SET value = CASE WHEN EXISTS (SELECT 1 FROM settings"
+                         " WHERE key = 'aigiare_key' AND TRIM(value) <> '') THEN 'aigiare' ELSE 'muse' END"
+                         " WHERE key = 'video_provider' AND value NOT IN ('aigiare', 'muse')")
+            # Máy đang làm video bằng acc Muse mà chưa lưu lựa chọn: giữ Muse.
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'video_jobs'").fetchone():
+                conn.execute("INSERT OR IGNORE INTO settings (key, value) SELECT 'video_provider', 'muse'"
+                             " WHERE EXISTS (SELECT 1 FROM video_jobs) AND NOT EXISTS (SELECT 1 FROM settings"
+                             " WHERE key = 'aigiare_key' AND TRIM(value) <> '')")
             conn.commit()
         finally:
             conn.close()
@@ -509,7 +531,7 @@ _PAGE_COLS = ("id, name, page_id, token, cookies, proxy, protocol,"
               " news_caption_mode, append_extra, extra_text,"
               " part2_append, part2_extra_text, wp_fallback_on,"
               " wp_fallback_file, make_wp, created_at,"
-              " auto_approve, content_focus, language,"
+              " auto_approve, content_focus, language, learned, plan_mode, tz,"
               " sort_order, group_id, (prompts <> '') AS has_prompts")
 
 
@@ -652,7 +674,8 @@ def update_page(page_db_id, **fields):
                "append_extra", "extra_text",
                "part2_append", "part2_extra_text",
                "wp_fallback_on", "wp_fallback_file", "make_wp",
-               "auto_approve", "content_focus", "language"}
+               "auto_approve", "content_focus", "language", "learned",
+               "plan_mode", "tz"}
     fields = {k: v for k, v in fields.items() if k in allowed}
     if not fields:
         return
@@ -688,11 +711,26 @@ def list_page_groups():
     with _LOCK:
         conn = _connect()
         try:
-            rows = conn.execute("SELECT id, name, co_on, color FROM page_group"
+            rows = conn.execute("SELECT id, name, co_on, color, notebook, plan_mode FROM page_group"
                                 " ORDER BY id").fetchall()
             return [_row_dict(r) for r in rows]
         finally:
             conn.close()
+
+
+def update_page_group(group_id, **fields):
+    """Sửa sổ tay / chế độ kế hoạch của 1 nhóm."""
+    fields = {k: v for k, v in fields.items() if k in ("notebook", "plan_mode")}
+    if fields:
+        run(f"UPDATE page_group SET {', '.join(k + ' = ?' for k in fields)} WHERE id = ?",
+            (*fields.values(), group_id))
+
+
+def page_notes(page):
+    """Sổ tay áp cho 1 Page: {"group": của nhóm, "page": của Page, "learned": AI tự ghi}."""
+    group = next((g for g in list_page_groups() if g["id"] == page.get("group_id")), {})
+    return {"group": (group.get("notebook") or "").strip(), "page": (page.get("content_focus") or "").strip(),
+            "learned": (page.get("learned") or "").strip()}
 
 
 def save_page_groups(groups):
@@ -999,10 +1037,11 @@ def recent_post_timestamps(page_db_id, since_ts):
     return [r[0] for r in rows if r[0]]
 
 
-def retime_slots(old_tz, new_tz):
+def retime_slots(old_tz, new_tz, page_id=None):
     """Đổi múi giờ lên lịch: ghi lại slot_date/slot_time của mọi bài theo
     múi giờ mới. slot_ts (thời điểm đăng thật) giữ nguyên. Không làm bước
     này thì bảng xếp bài sai ngày và việc tìm khung giờ trống bị lệch.
+    page_id: chỉ bài của Page này; None = mọi Page dùng múi giờ chung.
     Trả về số bài đã đổi."""
     changed = []
     with _LOCK:
@@ -1010,7 +1049,9 @@ def retime_slots(old_tz, new_tz):
         try:
             rows = conn.execute(
                 "SELECT id, slot_date, slot_time FROM queue"
-                " WHERE slot_date <> '' AND LOWER(slot_time) <> 'now'"
+                " WHERE slot_date <> '' AND LOWER(slot_time) <> 'now' AND page_id "
+                + ("= ?" if page_id else "IN (SELECT id FROM pages WHERE tz = '')"),
+                (page_id,) if page_id else ()
             ).fetchall()
             for r in rows:
                 try:
@@ -1423,6 +1464,9 @@ DEFAULTS = {
     "report_on": "1",
     "report_time": "21:00",
     "report_last": "",
+    # Giờ (của máy) tự lên kế hoạch cho ngày mai theo sổ tay; trống = không tự lên.
+    "plan_time": "07:00",
+    "plan_last": "",
     # Cào bài / cào Reel (chung 1 lần đăng nhập + kho via)
     "scrape_headless": "1",
     "scrape_block_media": "1",
@@ -1431,8 +1475,10 @@ DEFAULTS = {
     "scrape_use_main": "1",
     "scrape_keepalive_hours": "24",
     "scrape_proxy": "",
-    # Tạo video: auto = có key aigiare thì dùng aigiare, chưa có thì acc Muse
-    "video_provider": "auto",
+    # Tạo video: aigiare (trả tiền) hoặc muse (tài khoản Muse). Giây, nét,
+    # khung phải là thứ mô hình đang chọn có, xem aigiare_models.py.
+    "video_provider": "aigiare",
+    "video_model": "grok-imagine-video-1.5",
     "aigiare_key": "",
     "video_daily_limit": "20000",
     "video_parallel": "2",
@@ -1451,9 +1497,11 @@ DEFAULTS = {
     "sub2api_model": "claude-sonnet-4-6",
     "gemini_key": "",
     # Làm ảnh: aigiare chung key với phần video (aigiare_key); chưa có key
-    # hoặc lỗi thì tự dùng tài khoản Muse. Danh sách model ở image_paid.py.
+    # hoặc lỗi thì tự dùng tài khoản Muse. level: mức nét/chất lượng của mô
+    # hình, để trống là mức rẻ nhất.
     "image_mode": "aigiare",
     "image_aigiare_model": "gpt-image-2-3",
+    "image_aigiare_level": "",
     # Outpaint 4:5 bằng Muse Image API chính thức của Meta (chế độ
     # "muse_api" của image_mode): key tạo ở dev.meta.ai, phải thêm
     # thẻ thanh toán ở Billing trước. $0.01/ảnh, trả sau theo dùng.

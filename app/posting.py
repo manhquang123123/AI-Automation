@@ -16,10 +16,10 @@ LEAD_SECONDS = worker_mod.FB_MIN_SCHEDULE_SECONDS
 
 
 def free_slots(page, n=1, frm=""):
-    """n khung giờ trống kế tiếp của Page (giờ Mỹ), bỏ khung đã qua / đã có
+    """n khung giờ trống kế tiếp của Page (giờ của Page), bỏ khung đã qua / đã có
     bài. frm = YYYY-MM-DD: không lấy khung trước ngày này."""
     now_ts = int(time.time())
-    tz = worker_mod.get_us_tz()
+    tz = worker_mod.page_tz(page)
     now_dt = datetime.fromtimestamp(now_ts, tz=tz)
     floor = now_dt + timedelta(seconds=LEAD_SECONDS + db.jitter_minutes() * 60)
     if frm:
@@ -43,11 +43,16 @@ def free_slots(page, n=1, frm=""):
     return slots
 
 
-def slot_timestamp(slot_date, slot_time):
-    """Mốc giờ (giờ Mỹ) -> epoch, có lệch ngẫu nhiên theo Cài đặt."""
+def slot_marker(page, slot_date, slot_time):
+    """Mốc giờ (giờ của Page) -> epoch."""
+    return int(datetime.strptime(f"{slot_date} {slot_time}", "%Y-%m-%d %H:%M")
+               .replace(tzinfo=worker_mod.page_tz(page)).timestamp())
+
+
+def slot_timestamp(page, slot_date, slot_time):
+    """Như slot_marker, có lệch ngẫu nhiên theo Cài đặt."""
     import random
-    marker = int(datetime.strptime(f"{slot_date} {slot_time}", "%Y-%m-%d %H:%M")
-                 .replace(tzinfo=worker_mod.get_us_tz()).timestamp())
+    marker = slot_marker(page, slot_date, slot_time)
     j = db.jitter_minutes()
     return marker + (random.randint(-j * 60, j * 60) if j > 0 else 0)
 
@@ -64,13 +69,13 @@ def resolve_slot(page, slot_date, slot_time):
         if not found:
             raise ValueError(f"Page {page['name']} không còn khung giờ trống")
         slot_date, slot_time = found[0]["date"], found[0]["time"]
-        return slot_date, slot_time, slot_timestamp(slot_date, slot_time)
+        return slot_date, slot_time, slot_timestamp(page, slot_date, slot_time)
     try:
-        ts = slot_timestamp(slot_date, slot_time)
+        ts = slot_timestamp(page, slot_date, slot_time)
     except ValueError:
         raise ValueError("ngày/giờ đăng sai: ngày dạng YYYY-MM-DD, giờ dạng HH:MM")
     if ts <= time.time():
-        raise ValueError(f"giờ đăng {slot_time} ngày {slot_date} (giờ Mỹ) đã qua")
+        raise ValueError(f"giờ đăng {slot_time} ngày {slot_date} ({worker_mod.tz_label(page)}) đã qua")
     return slot_date, slot_time, ts
 
 
@@ -94,6 +99,18 @@ def set_image(item, blob, path=""):
         db.set_item_composite(item_id, blob)
         db.update_item(item_id, make_photo=1, image_mode="composite")
     return "ảnh trên Facebook sẽ là ảnh mới, bài WordPress đã tạo vẫn giữ ảnh cũ" if item.get("wp_post_id") else ""
+
+
+def create_youtube_post(page_id, url, video_id, video_file, title="", slot_date="", slot_time="auto",
+                        origin="video", make_photo=False):
+    """Bài YouTube như thêm tay ở Lịch đăng (story từ lời thoại, caption cắt từ
+    story), Facebook đăng video_file, hoặc ảnh khi make_photo. Trả về id bài."""
+    page = db.get_page(int(page_id))
+    if page is None:
+        raise ValueError("không thấy Page")
+    d, t, ts = resolve_slot(page, slot_date, slot_time)
+    return db.add_item(page["id"], url, video_id, d, t, ts, make_photo, title or f"Video {video_id}",
+                       origin=origin, video_file=video_file)
 
 
 def create_ai_post(page_id, data, origin, make_wp=None, slot_date="", slot_time="auto",

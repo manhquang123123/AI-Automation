@@ -684,7 +684,7 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
         if path == "/" and method == "GET":
             return self._send_file(os.path.join(WEB_DIR, "index.html"),
                                    "text/html; charset=utf-8")
-        if path in ("/extra.js", "/muse.js", "/extra.css") and method == "GET":
+        if path in ("/extra.js", "/plan.js", "/muse.js", "/extra.css") and method == "GET":
             return self._send_file(os.path.join(WEB_DIR, path[1:]),
                                    "text/css; charset=utf-8" if path.endswith(".css")
                                    else "text/javascript; charset=utf-8")
@@ -1090,12 +1090,22 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
                 data["make_wp"] = 1 if data["make_wp"] else 0
             if "auto_approve" in data:
                 data["auto_approve"] = 1 if data["auto_approve"] else 0
-            for key, limit in (("content_focus", 2000), ("language", 40)):
+            for key in ("content_focus", "learned"):
                 if key in data:
-                    data[key] = str(data[key] or "").strip()
-                    if len(data[key]) > limit:
-                        raise ApiError(f"{'định hướng nội dung' if limit > 40 else 'ngôn ngữ'}"
-                                       f" tối đa {limit} ký tự")
+                    data[key] = webapp_extra.check_notes(data[key])
+            if "language" in data:
+                data["language"] = str(data["language"] or "").strip()
+                if len(data["language"]) > 40:
+                    raise ApiError("ngôn ngữ tối đa 40 ký tự")
+            if data.get("plan_mode", "") not in ("", *webapp_extra.PLAN_MODES):
+                raise ApiError("chế độ kế hoạch không hợp lệ")
+            if "tz" in data:
+                data["tz"] = str(data["tz"] or "").strip()
+                try:
+                    if data["tz"] and data["tz"] != page["tz"]:
+                        ZoneInfo(data["tz"])
+                except (ZoneInfoNotFoundError, ValueError):
+                    raise ApiError(f"không đọc được múi giờ '{data['tz'][:40]}'")
             if data.get("language") == "":
                 data["language"] = "English"
             if "wp_fallback_on" in data:
@@ -1110,9 +1120,11 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
                                 "append_extra", "extra_text",
                                 "part2_append", "part2_extra_text",
                                 "wp_fallback_on", "make_wp", "auto_approve",
-                                "content_focus", "language")}
+                                "content_focus", "language", "learned", "plan_mode", "tz")}
             updates.update(delay_fields)
             db.update_page(page_db_id, **updates)
+            if data.get("tz", page["tz"]) != page["tz"]:    # giờ đăng thật giữ nguyên
+                db.retime_slots(worker_mod.page_tz(page), worker_mod.page_tz(db.get_page(page_db_id)), page_db_id)
             self._mark_dirty()
             return self._send_json({"ok": True})
         if method == "DELETE":
@@ -1120,6 +1132,7 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
             if WORKER.running:
                 raise ApiError("dừng worker trước khi xóa Page")
             db.delete_page(page_db_id)
+            webapp_extra.planner.forget(page_db_id)
             db.add_log("info", f"Đã xóa Page {page['name']} (kèm hàng đợi).")
             self._mark_dirty()
             # Đẩy DB lên S3 NGAY (đồng bộ): worker đang dừng nên luồng
@@ -1398,7 +1411,7 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
                     raise ApiError("ngày đăng không hợp lệ (YYYY-MM-DD)")
             else:
                 slot_date = ""
-            slot_ts = compute_slot_ts(slot_date, slot_time, get_us_tz())
+            slot_ts = compute_slot_ts(slot_date, slot_time, worker_mod.page_tz(page))
             # Lấy tiêu đề video ngay lúc thêm (oEmbed, nhanh) để bảng
             # hiện tên video thay vì chỉ video id. Lỗi thì để trống,
             # worker sẽ lấy lại lúc xử lý.
@@ -1579,7 +1592,7 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
                 raise ApiError("ngày đăng không hợp lệ (YYYY-MM-DD)")
         else:
             slot_date = ""
-        slot_ts = compute_slot_ts(slot_date, slot_time, get_us_tz())
+        slot_ts = compute_slot_ts(slot_date, slot_time, worker_mod.page_tz(page))
         ai_on = bool(data.get("ai_rewrite"))
         ai_prompt = (data.get("ai_prompt") or "").strip()
         ai_prompt_wp = (data.get("ai_prompt_wp") or "").strip() if make_wp else ""
@@ -1673,7 +1686,7 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
                                     "error": "Page không còn khung giờ trống"})
                         continue
                     s_date, s_time = sl[0]["date"], sl[0]["time"]
-                s_ts = compute_slot_ts(s_date, s_time, get_us_tz())
+                s_ts = compute_slot_ts(s_date, s_time, worker_mod.page_tz(pg))
                 nid = db.add_item(pid, spec.get("video_url", ""), vid, s_date,
                                   s_time, s_ts, spec.get("make_photo"),
                                   spec.get("title") or "")
@@ -1916,7 +1929,7 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
                 fields["slot_date"] = slot_date
                 fields["slot_time"] = slot_time
                 fields["slot_ts"] = compute_slot_ts(slot_date, slot_time,
-                                                     get_us_tz())
+                                                    worker_mod.page_tz(db.get_page(item["page_id"])))
             if "make_photo" in data:
                 fields["make_photo"] = 1 if data["make_photo"] else 0
             if "image_mode" in data:
@@ -2238,8 +2251,12 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
         totals = {"pending": 0, "processing": 0, "scheduled": 0,
                   "done": 0, "error": 0}
         today_items = db.list_queue(slot_date=today)
-        by_page = db.queue_counts(today)
+        by_day = {today: db.queue_counts(today)}
         for p in db.list_pages():
+            day = webapp_extra.planner.day_of(p, "today") if p["tz"] else today
+            if day not in by_day:
+                by_day[day] = db.queue_counts(day)
+            by_page = by_day[day]
             counts = dict.fromkeys(totals, 0)
             today_total = today_done = 0
             next_slot = None
@@ -2708,7 +2725,8 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
                     settings["s3_" + k] = cfg.get(k) or ""
                     stored["s3_" + k] = cfg.get(k) or ""
             return self._send_json({"ok": True, "settings": settings,
-                                    "stored": stored})
+                                    "stored": stored,
+                                    "base_prompt": db.DEFAULTS["video_base_prompt"]})
         if method == "PUT":
             data = self._read_json()
             # Cấu hình S3 lưu riêng từng máy (file local), không vào DB.
@@ -2903,7 +2921,8 @@ class Handler(webapp_extra.ExtraRoutes, BaseHTTPRequestHandler):
                 if data["collage_stroke_location"] not in (
                         "inside", "center", "outside"):
                     raise ApiError("vị trí viền vùng chọn không hợp lệ")
-            bad = webapp_extra.videos.check_settings(data) or webapp_extra.image_paid.check_settings(data)
+            bad = (webapp_extra.videos.check_settings(data) or webapp_extra.image_paid.check_settings(data)
+                   or webapp_extra.planner.check_settings(data))
             if bad:
                 raise ApiError(bad)
             db.set_settings(data)
@@ -3049,7 +3068,7 @@ def main():
         except Exception as e:  # noqa: BLE001 - không chặn việc mở tool
             print("Không chuyển được dữ liệu muse2api:", e)
     start_muse2api()
-    webapp_extra.start(url)
+    webapp_extra.start(url, lambda: WORKER.sync is None or WORKER.sync.write_allowed()[0], _refresh_stats)
     if db.get_all_settings().get("worker_autostart") == "1":
         ok, err = WORKER.start()
         print("Tự chạy worker:",

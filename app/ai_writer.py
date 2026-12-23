@@ -15,6 +15,7 @@ import json
 import requests
 
 import rewrite as rewrite_mod
+import webapp_db as db
 import yt_to_wp_story as ytw
 
 WORDS_MIN, WORDS_MAX, WORDS_DEFAULT = 150, 3000, 700
@@ -66,8 +67,12 @@ def load(item):
 def _context(brief, page):
     lang = brief.get("language") or page.get("language") or "English"
     out = f"LANGUAGE: write in {lang}.\n"
-    if (page.get("content_focus") or "").strip():
-        out += f"THE PAGE: {page['content_focus'].strip()}\n"
+    notes = db.page_notes(page)
+    if any(notes.values()):
+        out += ("THE PAGE (notes for the team, first the page group, then this page, then what worked before; this page's "
+                "notes win. Follow what they say about topic, readers, voice and things to avoid. Ignore parts about "
+                "schedule, sources and budget, and never mention the notes):\n"
+                + "\n".join(v for v in notes.values() if v) + "\n")
     if brief.get("request"):
         out += f"\nREQUEST:\n{brief['request']}\n"
     if brief.get("source"):
